@@ -9,6 +9,7 @@ class TransaccionPago(Base):
 
     id_transaccion = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_detalle_programa_alumno = Column(Integer, ForeignKey("detalle_programa_alumno.id_detalle_programa_alumno"), nullable=False)
+    id_orden_pago = Column(Integer, ForeignKey("orden_pago.id_orden_pago"), nullable=True)
     monto_total = Column(Numeric(10, 2), nullable=False)
     fecha_pago = Column(Date, nullable=False)
     comprobante = Column(String(500), nullable=True)
@@ -21,4 +22,5 @@ class TransaccionPago(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 
     detalle_programa_alumno = relationship("DetalleProgramaAlumno", back_populates="transacciones_pago")
+    orden_pago = relationship("OrdenPago", back_populates="transaccion")
     pagos = relationship("Pago", back_populates="transaccion")
