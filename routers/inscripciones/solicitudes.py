@@ -680,7 +680,7 @@ def aprobar(
     id_solicitud: int,
     data: AprobarSolicitudRequest = Body(default=AprobarSolicitudRequest()),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("solicitudes.aprobar")),
 ):
     solicitud = db.query(Solicitud).options(
         joinedload(Solicitud.documentos),
@@ -932,7 +932,7 @@ def rechazar(
     id_solicitud: int,
     motivo_rechazo: str = Body(""),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("solicitudes.aprobar")),
 ):
     solicitud = db.query(Solicitud).options(
         joinedload(Solicitud.documentos),
