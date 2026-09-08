@@ -904,6 +904,10 @@ ALTER TABLE ONLY public.control_documentacion_contratacion
 -- Name: control_documentacion control_documentacion_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 ALTER TABLE ONLY public.control_documentacion
     ADD CONSTRAINT control_documentacion_pkey PRIMARY KEY (id_control_documentacion);
+
+-- Name: control_documentacion uq_control_documentacion_dpa_requisito; Type: CONSTRAINT; Schema: public; Owner: -
+ALTER TABLE ONLY public.control_documentacion
+    ADD CONSTRAINT uq_control_documentacion_dpa_requisito UNIQUE (id_detalle_programa_alumno, id_requisito);
 -- Name: detalle_programa_alumno detalle_programa_alumno_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 ALTER TABLE ONLY public.detalle_programa_alumno
     ADD CONSTRAINT detalle_programa_alumno_pkey PRIMARY KEY (id_detalle_programa_alumno);
