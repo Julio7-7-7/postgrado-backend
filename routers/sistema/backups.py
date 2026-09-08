@@ -1,4 +1,5 @@
 import io
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -13,6 +14,20 @@ from dependencies import get_current_user, require_permiso
 from models.backup import Backup
 from schemas.auth import UserResponse
 from schemas.backup import BackupResponse, ImportarBackupResponse
+
+
+def _ruta_segura(ruta_guardada: str) -> Path:
+    """Resuelve una ruta guardada en BD validando que quede dentro de BACKUP_DIR."""
+    try:
+        p = (Path(BACKUP_DIR) / ruta_guardada).resolve() if not Path(ruta_guardada).is_absolute() else Path(ruta_guardada).resolve()
+        if not str(p).startswith(str(Path(BACKUP_DIR).resolve()) + os.sep):
+            raise HTTPException(status_code=403, detail="Ruta de backup no permitida")
+        return p
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=403, detail="Ruta de backup no permitida")
+
 
 router = APIRouter(
     prefix="/backups",
@@ -49,7 +64,7 @@ def descargar_backup(
     reg = db.query(Backup).filter(Backup.id_backup == id_backup).first()
     if not reg:
         raise HTTPException(status_code=404, detail="Backup no encontrado")
-    ruta = Path(reg.ruta)
+    ruta = _ruta_segura(reg.ruta)
     if not ruta.exists():
         raise HTTPException(status_code=404, detail="Archivo de backup no existe en disco")
     return FileResponse(ruta, filename=reg.nombre)
@@ -65,7 +80,7 @@ def eliminar_backup(
     if not reg:
         raise HTTPException(status_code=404, detail="Backup no encontrado")
     try:
-        p = Path(reg.ruta)
+        p = _ruta_segura(reg.ruta)
         if p.exists():
             p.unlink()
     except Exception:

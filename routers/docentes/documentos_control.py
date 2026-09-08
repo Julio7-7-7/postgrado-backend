@@ -5,6 +5,7 @@ from dependencies import get_current_user, require_permiso
 from models.control_documentacion_contratacion import ControlDocumentacionContratacion
 from models.contratacion_docente import ContratacionDocente
 from models.etapa_contratacion import EtapaContratacion
+from models.etapa_requisito import EtapaRequisito
 from schemas.control_documentacion_contratacion import (
     ControlDocContratacionUpdate,
     ControlDocContratacionResponse,
@@ -23,6 +24,69 @@ router = APIRouter(
 )
 
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "media", "contratos_doc")
+
+
+def _inicializar_docs_para_contratacion(contratacion_id: int, db: Session) -> bool:
+    """Inicializa control_documentacion_contratacion para una contratación.
+
+    Crea registros basándose en las etapas configuradas para el tipo de programa
+    y asigna la primera etapa como actual. Retorna True si se inicializó,
+    False si no había etapas configuradas o ya existían documentos.
+    """
+    from models.detalle_programa_modulo import DetalleProgramaModulo
+    from models.programa_version_edicion import ProgramaVersionEdicion
+    from models.programa_version import ProgramaVersion
+
+    existentes = db.query(ControlDocumentacionContratacion).filter(
+        ControlDocumentacionContratacion.id_contratacion == contratacion_id
+    ).count()
+    if existentes > 0:
+        return False
+
+    contratacion = db.query(ContratacionDocente).filter(
+        ContratacionDocente.id_contratacion == contratacion_id
+    ).first()
+    if not contratacion:
+        return False
+
+    detalle = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == contratacion.id_detalle_modulo
+    ).first()
+    if not detalle:
+        return False
+
+    pv = db.query(ProgramaVersion).join(
+        ProgramaVersionEdicion, ProgramaVersionEdicion.id_programa_version == ProgramaVersion.id_programa_version
+    ).filter(ProgramaVersionEdicion.id_programa_version_edicion == detalle.id_programa_version_edicion).first()
+    if not pv:
+        return False
+
+    etapas = db.query(EtapaContratacion).filter(
+        EtapaContratacion.id_tipo_programa == pv.programa.id_tipo_programa
+    ).order_by(EtapaContratacion.orden.asc()).all()
+
+    if not etapas:
+        return False
+
+    primera_etapa = etapas[0]
+    contratacion.id_etapa_actual = primera_etapa.id_etapa
+
+    for etapa in etapas:
+        requisitos_etapa = db.query(EtapaRequisito).filter(
+            EtapaRequisito.id_etapa == etapa.id_etapa
+        ).order_by(EtapaRequisito.orden.asc()).all()
+        for req in requisitos_etapa:
+            nuevo_doc = ControlDocumentacionContratacion(
+                id_contratacion=contratacion_id,
+                id_requisito=req.id_requisito,
+                id_etapa=etapa.id_etapa,
+                estado="pendiente",
+            )
+            db.add(nuevo_doc)
+
+    db.commit()
+    db.refresh(contratacion)
+    return True
 
 
 def _cargar_con_relations(query):
@@ -68,56 +132,9 @@ def inicializar_documentos(id_contratacion: int, db: Session = Depends(get_db), 
     if not contratacion:
         raise HTTPException(status_code=404, detail="Contratación no encontrada")
 
-    existentes = db.query(ControlDocumentacionContratacion).filter(
-        ControlDocumentacionContratacion.id_contratacion == id_contratacion
-    ).count()
-    if existentes > 0:
-        raise HTTPException(status_code=400, detail="Ya existen documentos asociados a esta contratación")
-
-    from models.detalle_programa_modulo import DetalleProgramaModulo
-    from models.programa_version_edicion import ProgramaVersionEdicion
-    from models.programa_version import ProgramaVersion
-
-    detalle = db.query(DetalleProgramaModulo).filter(
-        DetalleProgramaModulo.id_detalle_programa_modulo == contratacion.id_detalle_modulo
-    ).first()
-    if not detalle:
-        raise HTTPException(status_code=400, detail="No se encontró el detalle del módulo")
-
-    pv = db.query(ProgramaVersion).join(
-        ProgramaVersionEdicion, ProgramaVersionEdicion.id_programa_version == ProgramaVersion.id_programa_version
-    ).filter(ProgramaVersionEdicion.id_programa_version_edicion == detalle.id_programa_version_edicion).first()
-    if not pv:
-        raise HTTPException(status_code=400, detail="No se encontró la versión del programa")
-
-    etapas = db.query(EtapaContratacion).filter(
-        EtapaContratacion.id_tipo_programa == pv.programa.id_tipo_programa
-    ).order_by(EtapaContratacion.orden.asc()).all()
-
-    if not etapas:
-        raise HTTPException(status_code=400, detail="No hay etapas configuradas para el tipo de programa de esta contratación")
-
-    primera_etapa = etapas[0]
-    contratacion.id_etapa_actual = primera_etapa.id_etapa
-
-    docs_creados = []
-    for etapa in etapas:
-        requisitos_etapa = db.query(EtapaRequisito).filter(
-            EtapaRequisito.id_etapa == etapa.id_etapa
-        ).all()
-        for req in requisitos_etapa:
-            nuevo_doc = ControlDocumentacionContratacion(
-                id_contratacion=id_contratacion,
-                id_requisito=req.id_requisito,
-                id_etapa=etapa.id_etapa,
-                estado="pendiente",
-            )
-            db.add(nuevo_doc)
-            docs_creados.append(nuevo_doc)
-
-    contratacion.id_etapa_actual = primera_etapa.id_etapa
-    db.commit()
-    db.refresh(contratacion)
+    inicializado = _inicializar_docs_para_contratacion(id_contratacion, db)
+    if not inicializado:
+        raise HTTPException(status_code=400, detail="No hay etapas configuradas para el tipo de programa de esta contratación o ya existen documentos")
 
     return _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
         ControlDocumentacionContratacion.id_contratacion == id_contratacion
@@ -140,6 +157,16 @@ async def subir_documento(id: int, archivo: UploadFile = File(...), db: Session 
 
     if contratacion.id_etapa_actual != doc.id_etapa:
         raise HTTPException(status_code=400, detail="Solo se pueden subir documentos de la etapa actual")
+
+    # Secuencia obligatoria: sin archivo solo se puede subir el primer requisito pendiente de la etapa.
+    if not doc.url_documento:
+        docs_etapa = db.query(ControlDocumentacionContratacion).filter(
+            ControlDocumentacionContratacion.id_contratacion == doc.id_contratacion,
+            ControlDocumentacionContratacion.id_etapa == doc.id_etapa,
+        ).order_by(ControlDocumentacionContratacion.id_control_doc_contratacion.asc()).all()
+        primero_pendiente = next((d for d in docs_etapa if not d.url_documento), None)
+        if primero_pendiente is not None and primero_pendiente.id_control_doc_contratacion != doc.id_control_doc_contratacion:
+            raise HTTPException(status_code=400, detail="Suba los documentos de la etapa en orden (hay un documento anterior pendiente)")
 
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     ext = os.path.splitext(archivo.filename)[1] if archivo.filename else ".pdf"

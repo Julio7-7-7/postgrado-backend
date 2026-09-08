@@ -126,7 +126,15 @@ def restaurar_backup(contenido: bytes, user_id: int | None) -> tuple[bool, str, 
     try:
         with tarfile.open(fileobj=io.BytesIO(contenido), mode="r:gz") as tar:
             with tempfile.TemporaryDirectory() as tmp:
-                tar.extractall(tmp)
+                try:
+                    tar.extractall(tmp, filter="data")
+                except TypeError:
+                    # Python <3.12 no soporta filter="data": se valida manualmente.
+                    for m in tar.getmembers():
+                        p = (Path(tmp) / m.name).resolve()
+                        if not str(p).startswith(str(Path(tmp).resolve())):
+                            return False, "El backup contiene rutas inseguras", None
+                    tar.extractall(tmp)
                 dump_path = Path(tmp) / "dump.sql"
                 if not dump_path.exists():
                     return False, "El backup no contiene dump.sql", None
@@ -148,6 +156,8 @@ def restaurar_backup(contenido: bytes, user_id: int | None) -> tuple[bool, str, 
                     "-p", cfg["port"],
                     "-U", cfg["user"],
                     "-d", cfg["dbname"],
+                    "--single-transaction",
+                    "-v", "ON_ERROR_STOP=1",
                     "-f", str(dump_path),
                 ]
                 result = subprocess.run(cmd, capture_output=True, env=env)

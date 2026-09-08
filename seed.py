@@ -45,6 +45,7 @@ def seed():
         "contrataciones.ver", "contrataciones.crear", "contrataciones.editar", "contrataciones.eliminar",
 
         "alumnos.ver", "alumnos.crear", "alumnos.editar",
+        "solicitudes.aprobar",
         "documentos.revisar", "documentos.aprobar",
 
         "pagos.ver", "pagos.registrar", "pagos.anular",
@@ -108,6 +109,7 @@ def seed():
             "docentes.ver",
             "contrataciones.ver", "contrataciones.editar",
             "alumnos.ver", "alumnos.editar",
+            "solicitudes.aprobar",
             "pagos.ver",
             "documentos.revisar", "documentos.aprobar",
             "notas.ver", "notas.aprobar",
@@ -148,6 +150,7 @@ def seed():
             "ediciones.ver",
             "modalidades_academicas.ver",
             "tipos_descuento.ver",
+            "carreras.ver",
         ],
     }
 
@@ -540,6 +543,7 @@ def _descripcion_permiso(codigo: str) -> str:
         "alumnos.ver": "Ver listado de alumnos",
         "alumnos.crear": "Crear alumnos",
         "alumnos.editar": "Editar alumnos",
+        "solicitudes.aprobar": "Aprobar o rechazar solicitudes académicas",
         "documentos.revisar": "Revisar documentos de alumnos",
         "documentos.aprobar": "Aprobar o rechazar documentos",
         "pagos.ver": "Ver registro de pagos",

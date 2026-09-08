@@ -680,7 +680,7 @@ def aprobar(
     id_solicitud: int,
     data: AprobarSolicitudRequest = Body(default=AprobarSolicitudRequest()),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("solicitudes.aprobar")),
 ):
     solicitud = db.query(Solicitud).options(
         joinedload(Solicitud.documentos),
@@ -932,7 +932,7 @@ def rechazar(
     id_solicitud: int,
     motivo_rechazo: str = Body(""),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("solicitudes.aprobar")),
 ):
     solicitud = db.query(Solicitud).options(
         joinedload(Solicitud.documentos),
@@ -1083,7 +1083,7 @@ def preview_migracion(
     id_solicitud: int,
     id_programa_version_edicion: int = Query(...),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("alumnos.ver")),
 ):
     from models.nota import Nota
     from models.pago import Pago
@@ -1283,7 +1283,7 @@ def _motivo_recomendado(destinos: list[DestinoRecomendado]) -> str:
 def destinos_recomendados(
     id_solicitud: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("alumnos.ver")),
 ):
     from models.nota import Nota
     from models.modulo import Modulo

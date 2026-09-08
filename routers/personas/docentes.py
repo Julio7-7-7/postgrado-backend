@@ -103,7 +103,9 @@ def editar(id: int, data: DocenteUpdate, db: Session = Depends(get_db), current_
     docente = db.query(Docente).filter(Docente.id_docente == id).first()
     if not docente:
         raise HTTPException(status_code=404, detail="No encontrado")
+
     cambios = data.model_dump(exclude_unset=True)
+
     if "ci" in cambios or "correo" in cambios:
         filtros = []
         if "ci" in cambios:
@@ -115,6 +117,28 @@ def editar(id: int, data: DocenteUpdate, db: Session = Depends(get_db), current_
         ).first()
         if existente:
             raise HTTPException(status_code=400, detail="Ya existe otro docente con ese CI o correo")
+
+    # Si cambia el correo, debe mantenerse sincronizado con el Usuario de login
+    # asociado al docente (su email es el que se usa para acceder al sistema).
+    if "correo" in cambios:
+        nuevo_correo = cambios["correo"]
+        # El nuevo correo no debe pertenecer a OTRO usuario (distinto del propio docente).
+        otro_usuario = db.query(Usuario).filter(
+            Usuario.email == nuevo_correo,
+            Usuario.id_usuario != docente.id_usuario,
+        ).first()
+        if otro_usuario:
+            raise HTTPException(
+                status_code=400,
+                detail="Ese correo ya está asociado a otro usuario del sistema",
+            )
+        if docente.id_usuario:
+            usuario_docente = db.query(Usuario).filter(
+                Usuario.id_usuario == docente.id_usuario
+            ).first()
+            if usuario_docente:
+                usuario_docente.email = nuevo_correo
+
     for key, value in cambios.items():
         setattr(docente, key, value)
     db.commit()

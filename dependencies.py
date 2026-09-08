@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
@@ -12,7 +12,20 @@ from schemas.auth import UserResponse, PermisoInfo, RolInfo
 import os
 
 security = HTTPBearer()
-SECRET_KEY = os.getenv("SECRET_KEY", "fallback-dev-key")
+
+# En producción la SECRET_KEY es obligatoria: el fallback conocido permitiría
+# falsificar tokens JWT. En local (default) se conserva el valor de desarrollo
+# para que un git pull arranque sin configuración previa.
+if os.getenv("APP_ENV") == "production":
+    SECRET_KEY = os.getenv("SECRET_KEY")
+    if not SECRET_KEY:
+        raise RuntimeError(
+            "Falta la variable de entorno SECRET_KEY. "
+            "En producción no se permite usar el secreto por defecto."
+        )
+else:
+    SECRET_KEY = os.getenv("SECRET_KEY", "fallback-dev-key")
+
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 
 
@@ -25,10 +38,7 @@ def create_access_token(data: dict) -> str:
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db),
-) -> UserResponse:
+def _validar_credenciales(credentials: HTTPAuthorizationCredentials, db: Session) -> UserResponse:
     token = credentials.credentials
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -72,6 +82,30 @@ def get_current_user(
         permisos=permisos,
         roles=roles_disponibles,
     )
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    return _validar_credenciales(credentials, db)
+
+
+def get_current_user_query(
+    token: str | None = Query(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    """Autenticación que acepta el token por header o por query param (?token=).
+
+    Útil para servir archivos estáticos protegidos (img/links no pueden
+    enviar el header Authorization en peticiones simples).
+    """
+    if token:
+        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Autenticación requerida")
+    return _validar_credenciales(credentials, db)
 
 
 def require_permiso(codigo_permiso: str):

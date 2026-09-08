@@ -124,6 +124,17 @@ def crear(data: ContratacionDocenteCreate, db: Session = Depends(get_db), curren
         db.add(nuevo)
         db.commit()
         db.refresh(nuevo)
+
+        # La ruta documental se inicializa automáticamente (según las etapas
+        # configuradas para el tipo de programa). Sin etapas configuradas, la
+        # contratación queda sin documentación hasta que se configuren.
+        from routers.docentes.documentos_control import _inicializar_docs_para_contratacion
+        try:
+            _inicializar_docs_para_contratacion(nuevo.id_contratacion, db)
+        except Exception as e:
+            logger.error(f"Error inicializando documentos al crear contratación {nuevo.id_contratacion}: {e}")
+            db.rollback()
+
         return query_base(db).filter(
             ContratacionDocente.id_contratacion == nuevo.id_contratacion
         ).first()
