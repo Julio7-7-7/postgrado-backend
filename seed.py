@@ -150,6 +150,7 @@ def seed():
             "ediciones.ver",
             "modalidades_academicas.ver",
             "tipos_descuento.ver",
+            "carreras.ver",
         ],
     }
 
