@@ -19,7 +19,7 @@ from routers.notas import calificaciones, informes, certificados
 from routers.pagos import matriz, transacciones, ordenes
 from routers.reportes import reportes
 from routers.sistema import backups
-from routers import dashboard
+from routers import dashboard, media
 
 all_routers = [
     # Auth
@@ -66,6 +66,8 @@ all_routers = [
     reportes.router,
     # Sistema
     backups.router,
+    # Media (archivos autenticados)
+    media.router,
     # Dashboard
     dashboard.router,
 ]
