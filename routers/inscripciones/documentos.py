@@ -99,7 +99,10 @@ def crear(data: ControlDocumentacionCreate, db: Session = Depends(get_db), curre
     ).first()
     if existente:
         raise HTTPException(status_code=400, detail="Ya existe un control para ese requisito y alumno")
-    nuevo = ControlDocumentacion(**data.model_dump())
+    payload = data.model_dump()
+    payload["estado"] = "pendiente"
+    payload["url_documento"] = None
+    nuevo = ControlDocumentacion(**payload)
     db.add(nuevo)
     db.commit()
     db.refresh(nuevo)
@@ -166,6 +169,8 @@ def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_
         raise HTTPException(status_code=404, detail="No encontrado")
 
     if data.estado in ["aceptado", "rechazado"]:
+        if not control.url_documento:
+            raise HTTPException(status_code=400, detail="Solo se puede aprobar o rechazar un documento que el estudiante haya subido")
         detalle = db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_detalle_programa_alumno == control.id_detalle_programa_alumno
         ).first()
@@ -175,6 +180,9 @@ def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_
             data.fecha_revision = date.today()
         if data.estado == "rechazado" and not data.observaciones:
             raise HTTPException(status_code=400, detail="Debe proporcionar observaciones al rechazar un documento")
+
+    if data.estado == "entregado" and not control.url_documento:
+        raise HTTPException(status_code=400, detail="El estado 'entregado' se registra cuando el estudiante sube el documento")
 
     if data.estado == "entregado" and not data.fecha_entrega:
         data.fecha_entrega = date.today()
