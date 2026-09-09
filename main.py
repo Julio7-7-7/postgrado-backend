@@ -1,6 +1,6 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from routers import all_routers
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,6 +42,39 @@ else:
     for router in all_routers:
         if router is not media_router:
             app.include_router(router)
+
+
+_literal_routes: set[str] | None = None
+
+
+def _rutas_literal() -> set[str]:
+    global _literal_routes
+    if _literal_routes is None:
+        _literal_routes = {
+            r.path for r in app.routes
+            if getattr(r, "path", None) and "{" not in r.path
+        }
+    return _literal_routes
+
+
+@app.middleware("http")
+async def normalizar_slash(request: Request, call_next):
+    """Evita el redirect 307 de Starlette (redirect_slashes por defecto).
+
+    Las rutas de colección se registran con slash final (`/programas/`, ...);
+    una llamada a la variante sin slash disparaba un 307 que rompe el CORS
+    preflight en el navegador y a proxies estrictos. Se resuelve la variante
+    internamente (sin redirect) para que ambas formas lleguen a la misma ruta.
+    """
+    path = request.scope["path"]
+    rutas = _rutas_literal()
+    if path in rutas:
+        return await call_next(request)
+    if path.endswith("/") and path[:-1] in rutas:
+        request.scope["path"] = path[:-1]
+    elif f"{path}/" in rutas:
+        request.scope["path"] = f"{path}/"
+    return await call_next(request)
 
 
 @app.get("/")
