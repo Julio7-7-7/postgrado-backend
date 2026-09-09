@@ -16,7 +16,9 @@ class SolicitudIncorporacion(Base):
     id_tipo_descuento = Column(
         Integer, ForeignKey("tipos_descuento.id_tipo_descuento"), nullable=True
     )
+    id_carrera = Column(Integer, ForeignKey("carreras.id_carrera"), nullable=True)
 
     solicitud = relationship("Solicitud", back_populates="incorporacion")
     programa_version_edicion = relationship("ProgramaVersionEdicion")
     modalidad_academica = relationship("ModalidadAcademica")
+    carrera = relationship("Carrera")

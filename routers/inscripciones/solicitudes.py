@@ -250,6 +250,7 @@ def solicitar(
             )
         if not data.id_modalidad_academica:
             raise HTTPException(status_code=400, detail="Se requiere modalidad académica")
+        validar_carrera_modalidad(data.id_modalidad_academica, data.id_carrera, db)
 
         pv = pve.programa_version
         inscripcion_activa = db.query(DetalleProgramaAlumno).join(
@@ -338,6 +339,11 @@ def solicitar(
 
     carta_url = guardar_documento_base64(data.url_documento, "solicitudes") if data.url_documento else ""
 
+    if "numero_registro" in data.model_dump(exclude_unset=True):
+        alumno_act = db.query(Alumno).filter(Alumno.id_alumno == alumno_id).first()
+        if alumno_act:
+            alumno_act.numero_registro = data.numero_registro or None
+
     solicitud = Solicitud(
         id_tipo_solicitud=tipo.id_tipo_solicitud,
         id_alumno=alumno_id,
@@ -353,6 +359,7 @@ def solicitar(
             id_solicitud=solicitud.id_solicitud,
             id_programa_version_edicion=data.id_programa_version_edicion,
             id_modalidad_academica=data.id_modalidad_academica,
+            id_carrera=data.id_carrera,
             id_tipo_descuento=data.id_tipo_descuento,
         )
         db.add(incorporacion)
@@ -407,6 +414,9 @@ def crear_admin(
     alumno = db.query(Alumno).filter(Alumno.id_alumno == data.id_alumno).first()
     if not alumno:
         raise HTTPException(status_code=404, detail="Alumno no encontrado")
+
+    if "numero_registro" in data.model_dump(exclude_unset=True):
+        alumno.numero_registro = data.numero_registro or None
 
     validar_modalidad_programa(data.id_modalidad_academica, data.id_programa_version_edicion, db)
     validar_carrera_modalidad(data.id_modalidad_academica, data.id_carrera, db)
@@ -492,6 +502,7 @@ def crear_admin(
         id_solicitud=solicitud.id_solicitud,
         id_programa_version_edicion=data.id_programa_version_edicion,
         id_modalidad_academica=data.id_modalidad_academica,
+        id_carrera=data.id_carrera,
         id_tipo_descuento=data.id_tipo_descuento,
     )
     db.add(incorporacion)
@@ -716,7 +727,8 @@ def aprobar(
         from routers.inscripciones.detalle_alumno import _validar_cupo, validar_modalidad_programa
 
         validar_modalidad_programa(inc.id_modalidad_academica, pve.id_programa_version_edicion, db)
-        validar_carrera_modalidad(inc.id_modalidad_academica, data.id_carrera, db)
+        id_carrera = data.id_carrera if data.id_carrera is not None else inc.id_carrera
+        validar_carrera_modalidad(inc.id_modalidad_academica, id_carrera, db)
         _validar_cupo(pve.id_programa_version_edicion, db)
 
         descuento_aplicado = 0.0
@@ -733,7 +745,7 @@ def aprobar(
             id_programa_version_edicion=inc.id_programa_version_edicion,
             id_alumno=solicitud.id_alumno,
             id_modalidad_academica=inc.id_modalidad_academica,
-            id_carrera=data.id_carrera,
+            id_carrera=id_carrera,
             id_tipo_descuento=inc.id_tipo_descuento,
             descuento_aplicado=descuento_aplicado,
             id_modulo_inicio=id_mod,
@@ -1204,12 +1216,16 @@ def preview_migracion(
 
     cupo_disponible = None
     try:
-        cupo_disponible = pve_destino.cupo_maximo - db.query(sql_func.count(
+        inscritos_cupo = db.query(sql_func.count(
             DetalleProgramaAlumno.id_detalle_programa_alumno
         )).filter(
             DetalleProgramaAlumno.id_programa_version_edicion == id_programa_version_edicion,
             DetalleProgramaAlumno.estado.notin_(["retirado", "observado"]),
         ).scalar()
+        if pve_destino.cupo_maximo is not None:
+            cupo_disponible = pve_destino.cupo_maximo - inscritos_cupo
+        else:
+            cupo_disponible = inscritos_cupo
     except Exception:
         pass
 
