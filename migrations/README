@@ -1,1 +1,53 @@
-Generic single-database configuration.
+Estrategia de migraciones (PostgradoBackend)
+=============================================
+
+Regla fundamental: 0001_schema_base es INMUTABLE
+-------------------------------------------------
+- `versions/0001_schema_base.py` ejecuta `migrations/000_schema_base.sql`
+  (dump consolidado). Una vez aplicado en cualquier BD **no se vuelve a editar**:
+  ni el .py ni el .sql (salvo bug crítico con migración de datos explícita).
+- Todo cambio de esquema o datos **posterior** se escribe como una NUEVA
+  revisión incremental con `down_revision` encadenado: 0002, 0003, ...
+
+Cómo crear una migración incremental
+------------------------------------
+1. Editar los modelos SQLAlchemy (`models/...`).
+2. Crear la revisión con `alembic revision` y completar upgrade/downgrade a mano:
+
+       venv/bin/alembic revision -m "descripcion_corta"
+
+3. Probar contra un servidor real del mismo major version que producción
+   (PostgreSQL 16; ej. Docker). JAMAS probar solo contra un PG 18 si prod
+   corre 16 — hay GUCs y syntax del pg_dump 18 que PG16 no acepta.
+4. `alembic upgrade head` y, si aplica, `alembic downgrade -1`.
+5. Nunca editar el contenido de una revisión ya aplicada para "corregirla";
+   si algo salió mal se agrega una revisión nueva (lección: ver 0001 y el
+   historial de numero_registro/error de PG16).
+
+Comando helper
+--------------
+    venv/bin/python -m scripts.nueva_migracion "<descripcion>"
+
+    (Opcional; por defecto usar `alembic revision`).
+
+Deploy en el servidor (sin borrar la BD)
+----------------------------------------
+Secuencia oficial — nunca se recrea la base de datos:
+
+    cd /ruta/PostgradoBackend
+    sudo -u <usuario> git pull                      # trae código + migraciones
+    sudo -u <usuario> pip install -r requirements.txt   # solo si cambiaron deps
+    sudo -u <usuario> APP_ENV=production alembic upgrade head
+    sudo systemctl restart postgrado-backend
+
+Notas
+-----
+- 0001 aplica el esquema completo (45 tablas + alembic_version). La BD en
+  PostgreSQL 16 NO acepta `SET transaction_timeout = 0;` (GUC de PG17+) que
+  emite pg_dump 18: la línea se eliminó del dump y se filtra en `0001_schema_base.py`.
+- `alembic check` reporta ruido benigno (nombres de índices/constraints y
+  nullables: las convenciones de los modelos difieren del dump). Se verificó
+  que las tablas `informes_notas` y `certificados_notas` SI están en metadata
+  (importadas en `models/__init__.py`); no hay tablas huérfanas reales.
+- Las migraciones de datos/backup antiguas quedan en `migrations/backup/`
+  como referencia histórica (cadena legacy descartada).

@@ -53,6 +53,13 @@ def _cargar_sql() -> str:
         l for l in sql.splitlines()
         if "set_config('search_path'" not in l and "SET search_path" not in l
     )
+    # `transaction_timeout` es un GUC de PostgreSQL 17+; en PG16 la sentencia
+    # `SET transaction_timeout = 0;` (emitida por pg_dump 18) falla con
+    # "unrecognized configuration parameter". Se elimina del dump.
+    sql = "\n".join(
+        l for l in sql.splitlines()
+        if "transaction_timeout" not in l
+    )
     if not sql.rstrip().endswith(";"):
         sql += ";"
     return sql

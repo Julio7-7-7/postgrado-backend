@@ -59,6 +59,10 @@ class NotaEdicionResponse(BaseModel):
     estado: str
     notas: list[NotaItem]
     promedio: int
+    saldo_pendiente: float = 0.0
+    beca_activa: bool = False
+    beca_motivo: str | None = None
+    pagos_modulos: dict[int, bool] = Field(default_factory=dict)
 
 
 class ModuloEdicionResumen(BaseModel):
