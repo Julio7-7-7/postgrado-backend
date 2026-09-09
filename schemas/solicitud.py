@@ -5,7 +5,9 @@ from pydantic import BaseModel, ConfigDict
 class SolicitudCreate(BaseModel):
     id_programa_version_edicion: int | None = None
     id_modalidad_academica: int | None = None
+    id_carrera: int | None = None
     id_tipo_descuento: int | None = None
+    numero_registro: str | None = None
     motivo: str | None = None
     url_documento: str = ""
     id_requisito: int | None = None
@@ -26,6 +28,7 @@ class SolicitudAdminCreate(BaseModel):
     id_carrera: int | None = None
     id_tipo_descuento: int | None = None
     id_modulo_inicio: int | None = None
+    numero_registro: str | None = None
     motivo: str | None = None
 
 
@@ -45,6 +48,7 @@ class SolicitudIncorporacionResponse(BaseModel):
     id_programa_version_edicion: int
     id_modalidad_academica: int
     id_tipo_descuento: int | None = None
+    id_carrera: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

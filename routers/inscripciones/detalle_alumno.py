@@ -95,7 +95,7 @@ def _validar_cupo(id_programa_version_edicion, db: Session):
         DetalleProgramaAlumno.id_programa_version_edicion == id_programa_version_edicion,
         DetalleProgramaAlumno.estado != "retirado",
     ).count()
-    if inscritos >= pve.cupo_maximo:
+    if pve.cupo_maximo is not None and inscritos >= pve.cupo_maximo:
         raise HTTPException(
             status_code=400,
             detail=f"No hay cupo disponible. Máximo: {pve.cupo_maximo}, inscritos: {inscritos}"
@@ -369,6 +369,11 @@ def auto_inscribir(data: AutoInscribirRequest, db: Session = Depends(get_db), cu
 
     _validar_cupo(data.id_programa_version_edicion, db)
 
+    if "numero_registro" in data.model_dump(exclude_unset=True):
+        alumno_act = db.query(Alumno).filter(Alumno.id_alumno == current_user.id_profile).first()
+        if alumno_act:
+            alumno_act.numero_registro = data.numero_registro or None
+
     descuento_aplicado = 0.0
     if data.id_tipo_descuento:
         td = _validar_descuento(data.id_tipo_descuento, data.id_modalidad_academica, current_user.id_profile, db)
@@ -504,6 +509,7 @@ def inscripciones_por_edicion(
                 nombre=alumno.nombre,
                 apellido=alumno.apellido,
                 ci=alumno.ci,
+                numero_registro=alumno.numero_registro,
                 correo=alumno.correo,
             ) if alumno else AlumnoBasico(id_alumno=0, nombre="N/A", apellido="", ci=None, correo=None),
             estado=reg.estado,

@@ -181,6 +181,7 @@ class InscripcionTranscriptItem(BaseModel):
     edicion_semestre: int | None
     programa_nombre: str
     modalidad_nombre: str
+    carrera_nombre: str | None = None
     modulo_inicio: int
     modulos: list[ModuloTranscriptItem]
     promedio: float | None

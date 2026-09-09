@@ -75,6 +75,7 @@ class RegistroRequest(BaseModel):
     pasaporte: str | None = None
     nombre: str | None = None
     apellido: str | None = None
+    numero_registro: str | None = None
     fecha_nacimiento: date | None = None
     genero: GeneroEnum | None = None
     celular: str | None = None
