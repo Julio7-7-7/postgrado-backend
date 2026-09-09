@@ -41,3 +41,5 @@ from models.solicitud_requisito import SolicitudRequisito
 from models.solicitud_incorporacion import SolicitudIncorporacion
 from models.solicitud_migracion import SolicitudMigracion
 from models.backup import Backup
+from models.informe_notas import InformeNotas
+from models.certificado_notas import CertificadoNotas

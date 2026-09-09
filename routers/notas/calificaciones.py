@@ -99,10 +99,14 @@ def notas_por_edicion(
     for n in notas_db:
         notas_por_dpa.setdefault(n.id_detalle_programa_alumno, []).append(n)
 
+    from routers.pagos.helpers import estado_pagos_por_dpa
+    pagos = estado_pagos_por_dpa(db, id_edicion, detalles_alumno)
+
     resultado = []
     for detalle in detalles_alumno:
         alumno = alumno_map.get(detalle.id_alumno)
         notas = notas_por_dpa.get(detalle.id_detalle_programa_alumno, [])
+        est_pago = pagos.get(detalle.id_detalle_programa_alumno, {})
 
         notas_data = []
         for n in notas:
@@ -135,6 +139,10 @@ def notas_por_edicion(
             "estado": detalle.estado,
             "notas": notas_data,
             "promedio": promedio,
+            "saldo_pendiente": est_pago.get("saldo_pendiente", 0.0),
+            "beca_activa": est_pago.get("beca_activa", False),
+            "beca_motivo": est_pago.get("beca_motivo"),
+            "pagos_modulos": est_pago.get("pagos_modulos", {}),
         })
 
     modulos = sorted(modulos_map.values(), key=lambda m: m["orden"])
