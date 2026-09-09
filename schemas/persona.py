@@ -6,6 +6,7 @@ class AlumnoInfo(BaseModel):
     id_alumno: int
     ci: str | None = None
     pasaporte: str | None = None
+    numero_registro: str | None = None
     nombre: str
     apellido: str
     correo: str

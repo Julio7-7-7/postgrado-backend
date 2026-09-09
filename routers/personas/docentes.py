@@ -1,14 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.docente import Docente
+from models.alumno import Alumno
+from models.administrativo import Administrativo
 from models.usuario import Usuario
 from models.usuario_rol import UsuarioRol
 from models.rol import Rol
 from models.contratacion_docente import ContratacionDocente
-from schemas.docente import DocenteCreate, DocenteUpdate, DocenteResponse
+from schemas.docente import DocenteCreate, DocenteUpdate, DocenteResponse, DocenteBuscarResponse
 from schemas.auth import UserResponse
 from passlib.context import CryptContext
 
@@ -20,6 +22,74 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)]
 )
 
+def _asegurar_rol_docente(db: Session, id_usuario: int) -> None:
+    rol_docente = db.query(Rol).filter(Rol.nombre == "docente").first()
+    if not rol_docente:
+        raise HTTPException(status_code=500, detail="Rol 'docente' no encontrado en el sistema")
+    existe = db.query(UsuarioRol).filter(
+        UsuarioRol.id_usuario == id_usuario,
+        UsuarioRol.id_rol == rol_docente.id_rol,
+    ).first()
+    if not existe:
+        db.add(UsuarioRol(id_usuario=id_usuario, id_rol=rol_docente.id_rol))
+
+@router.get("/buscar", response_model=list[DocenteBuscarResponse])
+def buscar_personas(
+    q: str = Query(..., min_length=1, max_length=80),
+    limit: int = Query(10, ge=1, le=30),
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("docentes.crear")),
+):
+    patron = f"%{q.strip()}%"
+    usuarios = (
+        db.query(Usuario)
+        .options(
+            joinedload(Usuario.usuario_roles),
+            joinedload(Usuario.alumno),
+            joinedload(Usuario.docente),
+            joinedload(Usuario.administrativo),
+        )
+        .outerjoin(Usuario.alumno)
+        .outerjoin(Usuario.docente)
+        .outerjoin(Usuario.administrativo)
+        .filter(
+            or_(
+                Usuario.email.ilike(patron),
+                Usuario.alumno.has(nombre=patron),
+                Usuario.alumno.has(apellido=patron),
+                Usuario.alumno.has(ci=patron),
+                Usuario.docente.has(nombre=patron),
+                Usuario.docente.has(apellido=patron),
+                Usuario.docente.has(ci=patron),
+                Usuario.administrativo.has(nombre=patron),
+                Usuario.administrativo.has(apellido=patron),
+                Usuario.administrativo.has(ci=patron),
+            )
+        )
+        .order_by(Usuario.id_usuario)
+        .limit(limit)
+        .all()
+    )
+
+    respuestas = []
+    for u in usuarios:
+        perfil = u.docente or u.administrativo or u.alumno
+        respuestas.append(
+            DocenteBuscarResponse(
+                id_usuario=u.id_usuario,
+                email=u.email,
+                ci=perfil.ci if perfil else None,
+                nombre=perfil.nombre if perfil else None,
+                apellido=perfil.apellido if perfil else None,
+                genero=getattr(perfil, "genero", None) if perfil else None,
+                celular=getattr(perfil, "celular", None) if perfil else None,
+                roles=[r.nombre for r in u.roles],
+                es_docente=u.docente is not None,
+                id_docente=u.docente.id_docente if u.docente else None,
+            )
+        )
+    return respuestas
+
 @router.post("/", response_model=DocenteResponse, status_code=201)
 def crear(data: DocenteCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("docentes.crear"))):
     existente = db.query(Docente).filter(
@@ -30,31 +100,39 @@ def crear(data: DocenteCreate, db: Session = Depends(get_db), current_user: User
 
     nuevo = Docente(**data.model_dump())
 
-    usuario_existente = db.query(Usuario).filter(Usuario.email == data.correo).first()
     password_inicial = None
     usuario_creado = False
 
-    if usuario_existente:
+    if data.id_usuario:
+        usuario_existente = db.query(Usuario).filter(Usuario.id_usuario == data.id_usuario).first()
+        if not usuario_existente:
+            raise HTTPException(status_code=400, detail="El usuario a vincular no existe")
+        _asegurar_rol_docente(db, usuario_existente.id_usuario)
         nuevo.id_usuario = usuario_existente.id_usuario
     else:
-        password_inicial = data.ci
-        rol_docente = db.query(Rol).filter(Rol.nombre == "docente").first()
-        if not rol_docente:
-            raise HTTPException(status_code=500, detail="Rol 'docente' no encontrado en el sistema")
-        usuario = Usuario(
-            email=data.correo,
-            password_hash=pwd_context.hash(password_inicial),
-            activo=True,
-            must_change_password=True,
-        )
-        db.add(usuario)
-        db.flush()
-        db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_docente.id_rol))
-        rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
-        if rol_alumno:
-            db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_alumno.id_rol))
-        nuevo.id_usuario = usuario.id_usuario
-        usuario_creado = True
+        usuario_existente = db.query(Usuario).filter(Usuario.email == data.correo).first()
+        if usuario_existente:
+            nuevo.id_usuario = usuario_existente.id_usuario
+            _asegurar_rol_docente(db, usuario_existente.id_usuario)
+        else:
+            password_inicial = data.ci
+            rol_docente = db.query(Rol).filter(Rol.nombre == "docente").first()
+            if not rol_docente:
+                raise HTTPException(status_code=500, detail="Rol 'docente' no encontrado en el sistema")
+            usuario = Usuario(
+                email=data.correo,
+                password_hash=pwd_context.hash(password_inicial),
+                activo=True,
+                must_change_password=True,
+            )
+            db.add(usuario)
+            db.flush()
+            db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_docente.id_rol))
+            rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
+            if rol_alumno:
+                db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_alumno.id_rol))
+            nuevo.id_usuario = usuario.id_usuario
+            usuario_creado = True
 
     db.add(nuevo)
     db.commit()

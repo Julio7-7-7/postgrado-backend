@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from models.usuario import Usuario
@@ -158,30 +158,43 @@ def _es_unico_admin_informatico(db: Session, id_usuario: int) -> bool:
 
 @router.get("", response_model=PaginatedUsersResponse)
 def listar_usuarios(
-    page: int = 1,
-    per_page: int = 20,
+    q: str | None = None,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     _: UserResponse = Depends(require_permiso("usuarios.gestionar")),
 ):
-    if per_page < 1:
-        per_page = 20
-    if per_page > 100:
-        per_page = 100
-    if page < 1:
-        page = 1
+    query = db.query(Usuario).options(
+        joinedload(Usuario.usuario_roles),
+        joinedload(Usuario.alumno),
+        joinedload(Usuario.docente),
+        joinedload(Usuario.administrativo),
+    )
 
-    total = db.query(Usuario).count()
+    if q:
+        patron = f"%{q.strip()}%"
+        query = query.outerjoin(Usuario.alumno).outerjoin(Usuario.docente).outerjoin(Usuario.administrativo).filter(
+            or_(
+                Usuario.email.ilike(patron),
+                Usuario.alumno.has(nombre=patron),
+                Usuario.alumno.has(apellido=patron),
+                Usuario.alumno.has(ci=patron),
+                Usuario.docente.has(nombre=patron),
+                Usuario.docente.has(apellido=patron),
+                Usuario.docente.has(ci=patron),
+                Usuario.administrativo.has(nombre=patron),
+                Usuario.administrativo.has(apellido=patron),
+                Usuario.administrativo.has(ci=patron),
+            )
+        )
+
+    total = query.count()
     pages = max(1, (total + per_page - 1) // per_page)
     if page > pages:
         page = pages
 
     offset = (page - 1) * per_page
-    usuarios = db.query(Usuario).options(
-        joinedload(Usuario.usuario_roles),
-        joinedload(Usuario.alumno),
-        joinedload(Usuario.docente),
-        joinedload(Usuario.administrativo),
-    ).order_by(Usuario.id_usuario).offset(offset).limit(per_page).all()
+    usuarios = query.order_by(Usuario.id_usuario).offset(offset).limit(per_page).all()
 
     ur_ids = [ur.id_rol for u in usuarios for ur in u.usuario_roles if ur.id_rol]
     roles_map = {}

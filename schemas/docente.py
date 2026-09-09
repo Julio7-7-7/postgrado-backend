@@ -79,7 +79,19 @@ class DocenteBase(BaseModel):
         return v.strip().lower()
 
 class DocenteCreate(DocenteBase):
-    pass
+    id_usuario: int | None = None
+
+class DocenteBuscarResponse(BaseModel):
+    id_usuario: int
+    email: str
+    ci: str | None = None
+    nombre: str | None = None
+    apellido: str | None = None
+    genero: str | None = None
+    celular: str | None = None
+    roles: list[str] = []
+    es_docente: bool = False
+    id_docente: int | None = None
 
 class DocenteUpdate(BaseModel):
     ci: str | None = None

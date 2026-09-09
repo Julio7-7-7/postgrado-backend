@@ -109,6 +109,7 @@ def registro(data: RegistroRequest, request: Request, db: Session = Depends(get_
             pasaporte=data.pasaporte.strip().upper() if data.pasaporte else None,
             nombre=data.nombre.strip().title() if data.nombre else "Pendiente",
             apellido=data.apellido.strip().title() if data.apellido else "Pendiente",
+            numero_registro=data.numero_registro.strip() if data.numero_registro else None,
             fecha_nacimiento=data.fecha_nacimiento,
             genero=data.genero.value if data.genero else None,
             celular=data.celular.strip() if data.celular else None,

@@ -12,6 +12,7 @@ from models.programa_version_edicion import ProgramaVersionEdicion
 from models.programa_version import ProgramaVersion
 from models.programa import Programa
 from models.modalidad_academica import ModalidadAcademica
+from models.carrera import Carrera
 from models.historial_inscripcion import HistorialInscripcion
 from schemas.nota import (
     NotaCreate, NotaUpdate, NotaResponse,
@@ -577,6 +578,12 @@ def transcript_alumno(
     ).all() if modalidad_ids else []
     mod_map = {m.id_modalidad_academica: m for m in modalidades}
 
+    carrera_ids = {i.id_carrera for i in inscripciones if i.id_carrera}
+    carreras = db.query(Carrera).filter(
+        Carrera.id_carrera.in_(carrera_ids)
+    ).all() if carrera_ids else []
+    carrera_map = {c.id_carrera: c for c in carreras}
+
     todos_dpm = db.query(DetalleProgramaModulo).filter(
         DetalleProgramaModulo.id_programa_version_edicion.in_(pve_ids)
     ).order_by(DetalleProgramaModulo.orden).all() if pve_ids else []
@@ -705,6 +712,7 @@ def transcript_alumno(
             edicion_semestre=pve.semestre if pve else None,
             programa_nombre=prog.nombre_programa if prog else "N/A",
             modalidad_nombre=modalidad.nombre_modalidad if modalidad else "N/A",
+            carrera_nombre=carrera_map.get(ins.id_carrera).nombre if ins.id_carrera and carrera_map.get(ins.id_carrera) else None,
             modulo_inicio=mod_inicio_efectivo,
             modulos=modulos_items,
             promedio=promedio_ins,
