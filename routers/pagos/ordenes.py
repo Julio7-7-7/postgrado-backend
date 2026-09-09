@@ -5,10 +5,13 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from dependencies import get_current_user, require_permiso
+from models.control_documentacion import ControlDocumentacion
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.orden_pago import OrdenPago
 from models.pago import Pago
+from models.requisito import Requisito
+from models.tipo_descuento_requisito import TipoDescuentoRequisito
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.transaccion_pago import TransaccionPago
 from routers.pagos.matriz import _plan_exacto, _serializar_orden
@@ -41,6 +44,58 @@ def _items_desde_plan(plan: list) -> list:
         }
         for dpm, m in plan
     ]
+
+
+def _docs_beca_pendientes(db: Session, detalle: DetalleProgramaAlumno) -> list[dict]:
+    """Controles de documentación de la beca (descuento) aún no aceptados.
+
+    Si el alumno tiene un tipo de descuento asignado, quedan bloqueados los
+    pagos hasta que TODOS los documentos exigidos por ese descuento estén en
+    estado `aceptado`. Solo devuelve pendientes si descontar requiere docs.
+    """
+    if not detalle.id_tipo_descuento:
+        return []
+
+    id_requisitos = [
+        r[0]
+        for r in db.query(TipoDescuentoRequisito.id_requisito).filter(
+            TipoDescuentoRequisito.id_tipo_descuento == detalle.id_tipo_descuento
+        ).all()
+    ]
+    if not id_requisitos:
+        return []
+
+    controles = db.query(ControlDocumentacion).filter(
+        ControlDocumentacion.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno,
+        ControlDocumentacion.id_requisito.in_(id_requisitos),
+    ).all()
+
+    pendientes = [c for c in controles if c.estado != "aceptado"]
+    faltantes = set(id_requisitos) - {c.id_requisito for c in controles}
+
+    if not pendientes and not faltantes:
+        return []
+
+    nombres = {
+        r.id_requisito: r.nombre
+        for r in db.query(Requisito).filter(Requisito.id_requisito.in_(id_requisitos)).all()
+    }
+
+    resultado = [
+        {
+            "id_requisito": c.id_requisito,
+            "nombre": nombres.get(c.id_requisito, f"Requisito {c.id_requisito}"),
+            "estado": c.estado,
+        }
+        for c in pendientes
+    ]
+    for fr in sorted(faltantes):
+        resultado.append({
+            "id_requisito": fr,
+            "nombre": nombres.get(fr, f"Requisito {fr}"),
+            "estado": "pendiente",
+        })
+    return resultado
 
 
 @router.post("/preview", status_code=200)
@@ -79,6 +134,17 @@ def emitir_orden(data: OrdenPagoEmitir, db: Session = Depends(get_db), current_u
     es_propia = es_alumno_actual(current_user, detalle.id_alumno, db)
     if not es_propia and not any(p.codigo == "pagos.registrar" for p in current_user.permisos):
         raise HTTPException(status_code=403, detail="No tenés permiso para emitir órdenes de pago")
+
+    docs_beca = _docs_beca_pendientes(db, detalle)
+    if docs_beca:
+        nombres = ", ".join(d["nombre"] for d in docs_beca)
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "No se pueden emitir pagos mientras no se aprueben los documentos de la beca: "
+                f"{nombres}."
+            ),
+        )
 
     dpm_list = db.query(DetalleProgramaModulo).filter(
         DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
@@ -177,6 +243,26 @@ def mis_ordenes_por_dpa(
         OrdenPago.id_detalle_programa_alumno == id_dpa
     ).order_by(OrdenPago.created_at.desc()).all()
     return [_serializar_orden(db, o) for o in ordenes]
+
+
+@router.get("/puede-emitir/{id_dpa}")
+def puede_emitir(
+    id_dpa: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(get_current_user)
+):
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id_dpa
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    if not es_alumno_actual(current_user, detalle.id_alumno, db):
+        raise HTTPException(status_code=403, detail="No tenés acceso a esta inscripción")
+    pendientes = _docs_beca_pendientes(db, detalle)
+    return {
+        "puede_emitir": len(pendientes) == 0,
+        "documentos_beca_pendientes": pendientes,
+    }
 
 
 @router.get("/{id}", response_model=OrdenPagoResponse)

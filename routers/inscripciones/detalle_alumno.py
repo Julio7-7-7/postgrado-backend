@@ -115,7 +115,16 @@ def generar_control_documentacion(id_detalle: int, id_modalidad_academica: int, 
         Requisito.estado == "activo",
         Requisito.nombre != "Carta de Solicitud de Incorporación"
     ).all()
+    db.flush()
+    existentes = {
+        e[0] for e in db.query(ControlDocumentacion.id_requisito).filter(
+            ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
+            ControlDocumentacion.id_requisito.in_([r.id_requisito for r in requisitos]),
+        ).all()
+    }
     for requisito in requisitos:
+        if requisito.id_requisito in existentes:
+            continue
         control = ControlDocumentacion(
             id_detalle_programa_alumno=id_detalle,
             id_requisito=requisito.id_requisito,
@@ -123,6 +132,7 @@ def generar_control_documentacion(id_detalle: int, id_modalidad_academica: int, 
             obligatorio=True
         )
         db.add(control)
+    db.flush()
 
 
 def generar_control_descuento(id_detalle: int, id_modalidad_academica: int, id_tipo_descuento: int, db: Session):
@@ -139,6 +149,7 @@ def generar_control_descuento(id_detalle: int, id_modalidad_academica: int, id_t
         TipoDescuento.id_tipo_descuento == id_tipo_descuento
     ).first()
 
+    db.flush()
     for requisito in tipo_desc.requisitos:
         existente = db.query(ControlDocumentacion).filter(
             ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
