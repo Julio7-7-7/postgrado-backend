@@ -44,6 +44,15 @@ def _cargar_sql() -> str:
     # Quitar meta-comandos de psql del dump (ej. la línea `\unrestrict`
     # que emite pg_dump moderno) — no son SQL válido.
     sql = "\n".join(l for l in sql.splitlines() if not l.lstrip().startswith("\\"))
+    # pg_dump 18 resetea search_path a '' (set_config). Como la migración
+    # corre en la misma transacción que el registro de alembic_version,
+    # eso deja sin schema a las sentencias de Alembic (CREATE/INSERT de
+    # alembic_version, sin calificar). Se elimina para conservar search_path
+    # por defecto (public), como el dump legacy original.
+    sql = "\n".join(
+        l for l in sql.splitlines()
+        if "set_config('search_path'" not in l and "SET search_path" not in l
+    )
     if not sql.rstrip().endswith(";"):
         sql += ";"
     return sql
