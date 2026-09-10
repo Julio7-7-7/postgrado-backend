@@ -25,6 +25,7 @@ router = APIRouter(
 
 @router.get("/stats")
 def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+    hoy = date.today()
     total_programas = db.query(func.count(Programa.id_programa)).scalar() or 0
     total_docentes = db.query(func.count(Docente.id_docente)).scalar() or 0
     total_tipos = db.query(func.count(TipoPrograma.id_tipo_programa)).scalar() or 0
@@ -46,6 +47,29 @@ def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(re
         TransaccionPago.estado == "confirmado"
     ).scalar() or 0
 
+    # pagos confirmados de hoy
+    pagos_hoy = db.query(TransaccionPago).filter(
+        TransaccionPago.estado == "confirmado",
+        TransaccionPago.fecha_pago == hoy,
+    )
+    cantidad_pagos_hoy = pagos_hoy.count() or 0
+    monto_pagos_hoy = db.query(func.coalesce(func.sum(Pago.monto), 0)).join(
+        TransaccionPago, TransaccionPago.id_transaccion == Pago.id_transaccion
+    ).filter(
+        TransaccionPago.estado == "confirmado",
+        TransaccionPago.fecha_pago == hoy,
+    ).scalar() or 0
+
+    # inscripciones registradas hoy
+    inscripciones_hoy = db.query(func.count(DetalleProgramaAlumno.id_detalle_programa_alumno)).filter(
+        func.date(DetalleProgramaAlumno.created_at) == hoy
+    ).scalar() or 0
+
+    # módulos en curso en este momento
+    modulos_en_curso = db.query(func.count(DetalleProgramaModulo.id_detalle_programa_modulo)).filter(
+        DetalleProgramaModulo.estado == "en_curso"
+    ).scalar() or 0
+
     return {
         "total_programas": total_programas,
         "total_docentes": total_docentes,
@@ -55,6 +79,10 @@ def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(re
         "inscripciones_activas": inscripciones_activas,
         "total_pagos_confirmados": total_pagos_confirmados,
         "monto_total_pagos": float(monto_total_pagos),
+        "cantidad_pagos_hoy": cantidad_pagos_hoy,
+        "monto_pagos_hoy": float(monto_pagos_hoy),
+        "inscripciones_hoy": inscripciones_hoy,
+        "modulos_en_curso": modulos_en_curso,
     }
 
 
