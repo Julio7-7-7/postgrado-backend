@@ -47,6 +47,7 @@ def _contexto(db: Session, detalle: DetalleProgramaAlumno) -> dict:
             "nombre": alumno.nombre if alumno else "N/A",
             "apellido": alumno.apellido if alumno else "N/A",
             "ci": alumno.ci if alumno else None,
+            "numero_registro": alumno.numero_registro if alumno else None,
         },
         "edicion": {
             "programa": programa,
