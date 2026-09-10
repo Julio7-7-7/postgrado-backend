@@ -49,6 +49,17 @@ def _roles_info(usuario: Usuario) -> tuple[list[str], list[int]]:
 def _usuario_a_response(usuario: Usuario) -> UserAdminResponse:
     roles_nombres, roles_ids = _roles_info(usuario)
     perfiles = _perfiles_info(usuario)
+    datos = _obtener_datos_perfil(usuario)
+    extra = {}
+    if usuario.alumno:
+        extra["numero_registro"] = usuario.alumno.numero_registro
+        extra["fecha_nacimiento"] = usuario.alumno.fecha_nacimiento
+    if usuario.docente:
+        extra["extension"] = usuario.docente.extension
+        extra["grado"] = usuario.docente.grado
+        extra["titulo"] = usuario.docente.titulo
+    if usuario.administrativo:
+        extra["cargo"] = usuario.administrativo.cargo
     return UserAdminResponse(
         id_usuario=usuario.id_usuario,
         email=usuario.email,
@@ -57,6 +68,12 @@ def _usuario_a_response(usuario: Usuario) -> UserAdminResponse:
         id_roles=roles_ids,
         perfiles=perfiles,
         created_at=usuario.created_at,
+        ci=datos.get("ci"),
+        nombre=datos.get("nombre") or None,
+        apellido=datos.get("apellido") or None,
+        celular=datos.get("celular"),
+        genero=datos.get("genero"),
+        **extra,
     )
 
 
@@ -398,36 +415,52 @@ def editar_usuario(
                 raise HTTPException(status_code=400, detail=f"La CI ya está registrada en perfiles de tipo {label}")
 
     try:
+        enviados = set(data.model_fields_set)
+
         if usuario.alumno:
-            if data.ci:
+            if data.ci is not None and "ci" in enviados:
                 usuario.alumno.ci = data.ci.strip()
-            if data.nombre:
+            if data.nombre is not None and "nombre" in enviados:
                 usuario.alumno.nombre = data.nombre.strip()
-            if data.apellido:
+            if data.apellido is not None and "apellido" in enviados:
                 usuario.alumno.apellido = data.apellido.strip()
-            if data.celular is not None:
+            if data.celular is not None and "celular" in enviados:
                 usuario.alumno.celular = data.celular
+            if "numero_registro" in enviados:
+                usuario.alumno.numero_registro = data.numero_registro
+            if "fecha_nacimiento" in enviados:
+                usuario.alumno.fecha_nacimiento = data.fecha_nacimiento
+            if "genero" in enviados:
+                usuario.alumno.genero = data.genero
 
         if usuario.docente:
-            if data.ci:
+            if data.ci is not None and "ci" in enviados:
                 usuario.docente.ci = data.ci.strip()
-            if data.nombre:
+            if data.nombre is not None and "nombre" in enviados:
                 usuario.docente.nombre = data.nombre.strip()
-            if data.apellido:
+            if data.apellido is not None and "apellido" in enviados:
                 usuario.docente.apellido = data.apellido.strip()
-            if data.celular is not None:
+            if data.celular is not None and "celular" in enviados:
                 usuario.docente.celular = data.celular
+            if "genero" in enviados:
+                usuario.docente.genero = data.genero
+            if "extension" in enviados:
+                usuario.docente.extension = data.extension
+            if "grado" in enviados:
+                usuario.docente.grado = data.grado
+            if "titulo" in enviados:
+                usuario.docente.titulo = data.titulo
 
         if usuario.administrativo:
-            if data.ci:
+            if data.ci is not None and "ci" in enviados:
                 usuario.administrativo.ci = data.ci.strip()
-            if data.nombre:
+            if data.nombre is not None and "nombre" in enviados:
                 usuario.administrativo.nombre = data.nombre.strip()
-            if data.apellido:
+            if data.apellido is not None and "apellido" in enviados:
                 usuario.administrativo.apellido = data.apellido.strip()
-            if data.celular is not None:
+            if data.celular is not None and "celular" in enviados:
                 usuario.administrativo.celular = data.celular
-            if data.cargo is not None:
+            if "cargo" in enviados:
                 usuario.administrativo.cargo = data.cargo
 
         db.commit()
