@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.docente import Docente
@@ -66,7 +66,10 @@ def buscar_personas(
                 Usuario.administrativo.has(ci=patron),
             )
         )
-        .order_by(Usuario.id_usuario)
+        .order_by(
+            func.coalesce(Alumno.apellido, Docente.apellido, Administrativo.apellido, ''),
+            func.coalesce(Alumno.nombre, Docente.nombre, Administrativo.nombre, ''),
+        )
         .limit(limit)
         .all()
     )
@@ -155,7 +158,7 @@ def listar(estado: str | None = None, db: Session = Depends(get_db), current_use
     query = db.query(Docente)
     if estado:
         query = query.filter(Docente.estado == estado)
-    docentes = query.all()
+    docentes = query.order_by(Docente.apellido, Docente.nombre).all()
     ids_con_contratos = _ids_con_contratos(db)
     respuestas = []
     for d in docentes:
