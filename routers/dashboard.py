@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -8,6 +10,8 @@ from models.docente import Docente
 from models.tipo_programa import TipoPrograma
 from models.alumno import Alumno
 from models.detalle_programa_alumno import DetalleProgramaAlumno
+from models.detalle_programa_modulo import DetalleProgramaModulo
+from models.programa_version_edicion import ProgramaVersionEdicion
 from models.pago import Pago
 from models.transaccion_pago import TransaccionPago
 from schemas.auth import UserResponse
@@ -51,4 +55,59 @@ def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(re
         "inscripciones_activas": inscripciones_activas,
         "total_pagos_confirmados": total_pagos_confirmados,
         "monto_total_pagos": float(monto_total_pagos),
+    }
+
+
+def _fecha_iso(f) -> str | None:
+    return f.isoformat() if f else None
+
+
+@router.get("/cronograma")
+def cronograma(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+    """Módulos de todas las ediciones activas (no finalizadas) con días
+    restantes hasta su inicio/fin para el cronograma del dashboard."""
+    hoy = date.today()
+    ediciones = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.estado != "finalizado",
+    ).order_by(ProgramaVersionEdicion.anio, ProgramaVersionEdicion.semestre, ProgramaVersionEdicion.edicion).all()
+
+    return [_serializar_edicion_cronograma(db, pve, hoy) for pve in ediciones]
+
+
+def _serializar_edicion_cronograma(db: Session, pve: ProgramaVersionEdicion, hoy: date) -> dict:
+    pv = pve.programa_version
+    programa = pv.programa if pv else None
+    modulos = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion == pve.id_programa_version_edicion,
+    ).order_by(DetalleProgramaModulo.orden).all()
+
+    return {
+        "id_programa_version_edicion": pve.id_programa_version_edicion,
+        "id_programa": pv.id_programa if pv else None,
+        "id_programa_version": pve.id_programa_version,
+        "programa": programa.nombre_programa if programa else "",
+        "tipo_programa": programa.tipo_programa.nombre if programa and programa.tipo_programa else "",
+        "version": pv.version if pv else 0,
+        "edicion": pve.edicion,
+        "anio": pve.anio,
+        "semestre": pve.semestre,
+        "modalidad": pve.modalidad,
+        "estado": pve.estado,
+        "fecha_inicio_edicion": _fecha_iso(pve.fecha_inicio),
+        "fecha_fin_edicion": _fecha_iso(pve.fecha_fin),
+        "modulos": [
+            {
+                "id_detalle_programa_modulo": dpm.id_detalle_programa_modulo,
+                "orden": dpm.orden,
+                "nombre": dpm.modulo.nombre_modulo if dpm.modulo else f"Módulo #{dpm.id_modulo}",
+                "sigla": dpm.modulo.sigla if dpm.modulo else "",
+                "modalidad_dictado": dpm.modalidad,
+                "estado": dpm.estado,
+                "fecha_inicio": _fecha_iso(dpm.fecha_inicio),
+                "fecha_fin": _fecha_iso(dpm.fecha_fin),
+                "dias_para_inicio": (dpm.fecha_inicio - hoy).days if dpm.fecha_inicio else None,
+                "dias_para_fin": (dpm.fecha_fin - hoy).days if dpm.fecha_fin else None,
+            }
+            for dpm in modulos
+        ],
     }
