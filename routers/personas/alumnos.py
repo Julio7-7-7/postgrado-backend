@@ -71,12 +71,14 @@ def crear_con_usuario(
 
     db.add(Alumno(
         ci=ci_norm,
+        pasaporte=data.pasaporte,
         nombre=data.nombre.strip(),
         apellido=data.apellido.strip(),
         celular=data.celular,
         correo=email_norm,
         fecha_nacimiento=data.fecha_nacimiento,
         genero=data.genero,
+        direccion=data.direccion,
         id_usuario=usuario.id_usuario,
     ))
 
@@ -108,7 +110,7 @@ def crear_con_usuario(
 
 @router.get("/", response_model=list[AlumnoResponse])
 def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("alumnos.ver"))):
-    return db.query(Alumno).all()
+    return db.query(Alumno).order_by(Alumno.apellido, Alumno.nombre).all()
 
 
 @router.get("/por-periodo", response_model=list[AlumnoResponse])
@@ -131,7 +133,7 @@ def listar_por_periodo(
     if not ids_alumnos:
         return []
 
-    return db.query(Alumno).filter(Alumno.id_alumno.in_(ids_alumnos)).all()
+    return db.query(Alumno).filter(Alumno.id_alumno.in_(ids_alumnos)).order_by(Alumno.apellido, Alumno.nombre).all()
 
 
 @router.get("/mi-perfil", response_model=AlumnoResponse)

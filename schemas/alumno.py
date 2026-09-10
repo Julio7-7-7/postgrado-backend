@@ -59,9 +59,11 @@ class AlumnoConUsuarioCreate(BaseModel):
     ci: str
     nombre: str
     apellido: str
+    pasaporte: str | None = None
     celular: str | None = None
     fecha_nacimiento: date | None = None
     genero: GeneroEnum | None = None
+    direccion: str | None = None
 
     @field_validator("email")
     @classmethod
