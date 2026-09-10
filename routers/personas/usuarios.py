@@ -186,11 +186,11 @@ def listar_usuarios(
         joinedload(Usuario.alumno),
         joinedload(Usuario.docente),
         joinedload(Usuario.administrativo),
-    )
+    ).outerjoin(Usuario.alumno).outerjoin(Usuario.docente).outerjoin(Usuario.administrativo)
 
     if q:
         patron = f"%{q.strip()}%"
-        query = query.outerjoin(Usuario.alumno).outerjoin(Usuario.docente).outerjoin(Usuario.administrativo).filter(
+        query = query.filter(
             or_(
                 Usuario.email.ilike(patron),
                 Usuario.alumno.has(nombre=patron),
@@ -211,7 +211,10 @@ def listar_usuarios(
         page = pages
 
     offset = (page - 1) * per_page
-    usuarios = query.order_by(Usuario.id_usuario).offset(offset).limit(per_page).all()
+    usuarios = query.order_by(
+        func.coalesce(Alumno.apellido, Docente.apellido, Administrativo.apellido, ''),
+        func.coalesce(Alumno.nombre, Docente.nombre, Administrativo.nombre, ''),
+    ).offset(offset).limit(per_page).all()
 
     ur_ids = [ur.id_rol for u in usuarios for ur in u.usuario_roles if ur.id_rol]
     roles_map = {}

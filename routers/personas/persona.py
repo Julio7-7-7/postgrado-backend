@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 from database import get_db
 from models.usuario import Usuario
+from models.alumno import Alumno
+from models.docente import Docente
+from models.administrativo import Administrativo
 from models.rol import Rol
 from schemas.persona import PersonaResponse, PaginatedPersonasResponse, RolInfo
 from dependencies import get_current_user, require_permiso
@@ -55,11 +58,11 @@ def listar_personas(
         joinedload(Usuario.alumno),
         joinedload(Usuario.docente),
         joinedload(Usuario.administrativo),
-    )
+    ).outerjoin(Usuario.alumno).outerjoin(Usuario.docente).outerjoin(Usuario.administrativo)
 
     if q:
         patron = f"%{q.strip()}%"
-        query = query.outerjoin(Usuario.alumno).outerjoin(Usuario.docente).outerjoin(Usuario.administrativo).filter(
+        query = query.filter(
             or_(
                 Usuario.email.ilike(patron),
                 Usuario.alumno.has(nombre=patron),
@@ -82,7 +85,10 @@ def listar_personas(
     if page > pages:
         page = pages
 
-    usuarios = query.order_by(Usuario.id_usuario).offset((page - 1) * per_page).limit(per_page).all()
+    usuarios = query.order_by(
+        func.coalesce(Alumno.apellido, Docente.apellido, Administrativo.apellido, ''),
+        func.coalesce(Alumno.nombre, Docente.nombre, Administrativo.nombre, ''),
+    ).offset((page - 1) * per_page).limit(per_page).all()
     roles_map = _cargar_roles_map(db, usuarios)
 
     return PaginatedPersonasResponse(
