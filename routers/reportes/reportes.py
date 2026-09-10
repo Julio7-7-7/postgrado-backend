@@ -60,6 +60,22 @@ def _carrera_nombre(db: Session, detalle: DetalleProgramaAlumno) -> str | None:
     return None
 
 
+def _edicion_ids_por_segmento(
+    db: Session,
+    id_programa: int | None,
+    id_version: int | None,
+) -> set[int]:
+    q = db.query(ProgramaVersionEdicion.id_programa_version_edicion).join(
+        ProgramaVersion,
+        ProgramaVersion.id_programa_version == ProgramaVersionEdicion.id_programa_version,
+    )
+    if id_version:
+        q = q.filter(ProgramaVersion.id_programa_version == id_version)
+    elif id_programa:
+        q = q.filter(ProgramaVersion.id_programa == id_programa)
+    return {r[0] for r in q.all()}
+
+
 @router.get("/opciones")
 def opciones_reportes(
     db: Session = Depends(get_db),
@@ -122,7 +138,14 @@ def opciones_reportes(
     }
 
 
-def _ingresos(db: Session, desde: date, hasta: date, id_carrera: int | None):
+def _ingresos(
+    db: Session,
+    desde: date,
+    hasta: date,
+    id_carrera: int | None,
+    id_programa: int | None,
+    id_version: int | None,
+):
     query = db.query(
         TransaccionPago,
         DetalleProgramaAlumno,
@@ -141,6 +164,13 @@ def _ingresos(db: Session, desde: date, hasta: date, id_carrera: int | None):
 
     if id_carrera:
         query = query.filter(DetalleProgramaAlumno.id_carrera == id_carrera)
+    if id_programa or id_version:
+        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
+        query = query.filter(
+            DetalleProgramaAlumno.id_programa_version_edicion.in_(ids)
+            if ids
+            else DetalleProgramaAlumno.id_programa_version_edicion == -1
+        )
 
     filas = query.all()
 
@@ -167,12 +197,24 @@ def _ingresos(db: Session, desde: date, hasta: date, id_carrera: int | None):
     }
 
 
-def _deudores_snapshot(db: Session, id_carrera: int | None):
+def _deudores_snapshot(
+    db: Session,
+    id_carrera: int | None,
+    id_programa: int | None,
+    id_version: int | None,
+):
     query = db.query(DetalleProgramaAlumno).filter(
         DetalleProgramaAlumno.estado.in_(ESTADOS_CON_DEUDA)
     )
     if id_carrera:
         query = query.filter(DetalleProgramaAlumno.id_carrera == id_carrera)
+    if id_programa or id_version:
+        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
+        query = query.filter(
+            DetalleProgramaAlumno.id_programa_version_edicion.in_(ids)
+            if ids
+            else DetalleProgramaAlumno.id_programa_version_edicion == -1
+        )
 
     detalles = query.all()
     dpa_ids = [d.id_detalle_programa_alumno for d in detalles]
@@ -255,16 +297,22 @@ def reporte_economico(
     desde: str | None = Query(None),
     hasta: str | None = Query(None),
     id_carrera: int | None = Query(None),
+    id_programa: int | None = Query(None),
+    id_version: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("reportes.ver")),
 ):
     d, h = _validar_rango(desde, hasta)
-    ingresos = _ingresos(db, d, h, id_carrera)
-    deudores = _deudores_snapshot(db, id_carrera)
+    ingresos = _ingresos(db, d, h, id_carrera, id_programa, id_version)
+    deudores = _deudores_snapshot(db, id_carrera, id_programa, id_version)
     return {
         "desde": str(d),
         "hasta": str(h),
-        "carrera": id_carrera,
+        "filtro": {
+            "id_carrera": id_carrera,
+            "id_programa": id_programa,
+            "id_version": id_version,
+        },
         "ingresos": ingresos,
         "deuda": {
             "total": deudores["deuda_total"],
@@ -280,7 +328,9 @@ def reporte_economico(
 def reporte_poblacion(
     desde: str | None = Query(None),
     hasta: str | None = Query(None),
+    id_carrera: int | None = Query(None),
     id_programa: int | None = Query(None),
+    id_version: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("reportes.ver")),
 ):
@@ -294,16 +344,14 @@ def reporte_poblacion(
         DetalleProgramaAlumno.fecha_inscripcion >= d,
         DetalleProgramaAlumno.fecha_inscripcion <= h,
     )
-    if id_programa:
-        ids = [
-            r[0]
-            for r in db.query(ProgramaVersionEdicion.id_programa_version_edicion).join(
-                ProgramaVersion,
-                ProgramaVersion.id_programa_version == ProgramaVersionEdicion.id_programa_version,
-            ).filter(ProgramaVersion.id_programa == id_programa).all()
-        ]
+    if id_carrera:
+        query = query.filter(DetalleProgramaAlumno.id_carrera == id_carrera)
+    if id_programa or id_version:
+        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
         query = query.filter(
-            DetalleProgramaAlumno.id_programa_version_edicion.in_(ids) if ids else DetalleProgramaAlumno.id_programa_version_edicion == -1
+            DetalleProgramaAlumno.id_programa_version_edicion.in_(ids)
+            if ids
+            else DetalleProgramaAlumno.id_programa_version_edicion == -1
         )
 
     detalles = query.all()
@@ -354,6 +402,11 @@ def reporte_poblacion(
     return {
         "desde": str(d),
         "hasta": str(h),
+        "filtro": {
+            "id_carrera": id_carrera,
+            "id_programa": id_programa,
+            "id_version": id_version,
+        },
         "total": len(detalles),
         "por_estado": [{"estado": k, "label": ESTADOS_POBLACION_LABEL.get(k, k), "cantidad": v} for k, v in por_estado.items()],
         "incorporaciones": incorporaciones,
@@ -371,24 +424,29 @@ def reporte_poblacion(
 def reporte_rendimiento(
     desde: str | None = Query(None),
     hasta: str | None = Query(None),
+    id_carrera: int | None = Query(None),
     id_programa: int | None = Query(None),
+    id_version: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("reportes.ver")),
 ):
     d, h = _validar_rango(desde, hasta)
 
     query = db.query(Nota).filter(Nota.fecha >= d, Nota.fecha <= h)
-    if id_programa:
-        ediciones = db.query(ProgramaVersionEdicion.id_programa_version_edicion).join(
-            ProgramaVersion,
-            ProgramaVersion.id_programa_version == ProgramaVersionEdicion.id_programa_version,
-        ).filter(ProgramaVersion.id_programa == id_programa).all()
-        ids = [r[0] for r in ediciones]
+    if id_carrera:
+        query = query.join(
+            DetalleProgramaAlumno,
+            DetalleProgramaAlumno.id_detalle_programa_alumno == Nota.id_detalle_programa_alumno,
+        ).filter(DetalleProgramaAlumno.id_carrera == id_carrera)
+    if id_programa or id_version:
+        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
         query = query.join(
             DetalleProgramaModulo,
             DetalleProgramaModulo.id_detalle_programa_modulo == Nota.id_detalle_programa_modulo,
         ).filter(
-            DetalleProgramaModulo.id_programa_version_edicion.in_(ids) if ids else DetalleProgramaModulo.id_programa_version_edicion == -1,
+            DetalleProgramaModulo.id_programa_version_edicion.in_(ids)
+            if ids
+            else DetalleProgramaModulo.id_programa_version_edicion == -1,
         )
 
     notas = query.all()
@@ -397,6 +455,11 @@ def reporte_rendimiento(
         return {
             "desde": str(d),
             "hasta": str(h),
+            "filtro": {
+                "id_carrera": id_carrera,
+                "id_programa": id_programa,
+                "id_version": id_version,
+            },
             "total_notas": 0,
             "promedio_general": 0,
             "por_clasificacion": [],
@@ -451,6 +514,11 @@ def reporte_rendimiento(
     return {
         "desde": str(d),
         "hasta": str(h),
+        "filtro": {
+            "id_carrera": id_carrera,
+            "id_programa": id_programa,
+            "id_version": id_version,
+        },
         "total_notas": len(notas),
         "promedio_general": round(total / len(notas), 2),
         "por_clasificacion": [
