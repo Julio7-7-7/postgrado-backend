@@ -23,6 +23,10 @@ class SubirDocumentoRequest(BaseModel):
     url_documento: str
 
 
+class AprobarTodosRequest(BaseModel):
+    ids: list[int] | None = None
+
+
 def verificar_inscripcion_automatica(id_detalle: int, db: Session):
     detalle = db.query(DetalleProgramaAlumno).filter(
         DetalleProgramaAlumno.id_detalle_programa_alumno == id_detalle
@@ -161,7 +165,7 @@ def listar_por_alumno(id_detalle: int, db: Session = Depends(get_db), current_us
 
 
 @router.post("/aprobar-todos/{id_detalle}", response_model=list[ControlDocumentacionResponse])
-def aprobar_todos(id_detalle: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.aprobar"))):
+def aprobar_todos(id_detalle: int, data: AprobarTodosRequest | None = None, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.aprobar"))):
     detalle = db.query(DetalleProgramaAlumno).filter(
         DetalleProgramaAlumno.id_detalle_programa_alumno == id_detalle
     ).first()
@@ -177,7 +181,13 @@ def aprobar_todos(id_detalle: int, db: Session = Depends(get_db), current_user: 
         ControlDocumentacion.estado.in_(["pendiente", "entregado"]),
     ).all()
 
-    if not controles:
+    if data and data.ids:
+        ids_validos = {c.id_control_documentacion for c in controles}
+        ids = [i for i in data.ids if i in ids_validos]
+        if not ids:
+            raise HTTPException(status_code=400, detail="No hay documentos pendientes por aprobar")
+        controles = [c for c in controles if c.id_control_documentacion in ids]
+    elif not controles:
         raise HTTPException(status_code=400, detail="No hay documentos pendientes por aprobar")
 
     hoy = date.today()
