@@ -49,6 +49,17 @@ class UserAdminResponse(BaseModel):
     perfiles: list[ProfileInfo] = []
     password_inicial: str | None = None
     created_at: datetime
+    ci: str | None = None
+    nombre: str | None = None
+    apellido: str | None = None
+    celular: str | None = None
+    numero_registro: str | None = None
+    fecha_nacimiento: date | None = None
+    genero: str | None = None
+    cargo: str | None = None
+    extension: str | None = None
+    grado: str | None = None
+    titulo: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -78,6 +89,12 @@ class UserAdminUpdate(BaseModel):
     apellido: str | None = None
     celular: str | None = None
     cargo: str | None = None
+    numero_registro: str | None = None
+    fecha_nacimiento: date | None = None
+    genero: str | None = None
+    extension: str | None = None
+    grado: str | None = None
+    titulo: str | None = None
 
 
 class UserUpdateRoles(BaseModel):
