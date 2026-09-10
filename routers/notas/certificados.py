@@ -19,6 +19,7 @@ from routers.notas._builder_informes import (
     resolver_edicion,
     _es_educacion_continua,
 )
+from routers.notas.informes import _nombre_usuario
 from schemas.auth import UserResponse
 from schemas.informe_notas import CertificadoEmitirRequest
 
@@ -29,16 +30,27 @@ router = APIRouter(
 )
 
 ESTADOS_INCLUIDOS = ("inscrito", "incorporado", "finalizado", "graduado")
-def _contexto_dpa(cert) -> dict:
-    modalidad = carrera = None
+
+
+def _datos_efectivos(db: Session, cert) -> dict | None:
+    """Snapshot del certificado. Si el certificado legacy no tiene snapshot
+    (emitido antes de la carga de `datos`), lo reconstruye en caliente sin persistir."""
     if cert.datos:
-        modalidad = cert.datos.get("modalidad")
-        carrera = cert.datos.get("carrera")
+        return cert.datos
+    return datos_certificado(db, cert.id_programa_version_edicion, cert.id_alumno)
+
+
+def _contexto_dpa(datos) -> dict:
+    modalidad = carrera = None
+    if datos:
+        modalidad = datos.get("modalidad")
+        carrera = datos.get("carrera")
     return {"modalidad": modalidad, "carrera": carrera}
 
 
-def _serializar_certificado(cert, alumno=None, edicion=None, programa=None) -> dict:
-    base = _contexto_dpa(cert)
+def _serializar_certificado(db: Session, cert, alumno=None, edicion=None, programa=None) -> dict:
+    datos = _datos_efectivos(db, cert)
+    base = _contexto_dpa(datos)
     return {
         "id_certificado": cert.id_certificado,
         "id_alumno": cert.id_alumno,
@@ -46,6 +58,7 @@ def _serializar_certificado(cert, alumno=None, edicion=None, programa=None) -> d
         "id_informe": cert.id_informe,
         "fecha_emision": str(cert.fecha_emision),
         "emitido_por": cert.emitido_por,
+        "emitido_por_nombre": _nombre_usuario(db, cert.emitido_por) if cert.emitido_por else None,
         "emitido_at": cert.emitido_at.isoformat() if cert.emitido_at else None,
         "procedencia": cert.procedencia,
         "numero_certificado": cert.numero_certificado,
@@ -55,7 +68,7 @@ def _serializar_certificado(cert, alumno=None, edicion=None, programa=None) -> d
         "ruta_pdf": cert.ruta_pdf,
         "modalidad": base["modalidad"],
         "carrera": base["carrera"],
-        "datos": cert.datos,
+        "datos": datos,
         "alumno": {
             "nombre": alumno.nombre if alumno else None,
             "apellido": alumno.apellido if alumno else None,
@@ -104,6 +117,7 @@ def certificados_por_informe(
     for cert in certificados:
         pve, programa = ediciones.get(cert.id_programa_version_edicion, (None, None))
         resultado.append(_serializar_certificado(
+            db,
             cert,
             alumnos_map.get(cert.id_alumno),
             pve,
@@ -211,7 +225,7 @@ def emitir_certificados(
         numero += 1
         db.add(cert)
         db.flush()
-        emitidos.append(_serializar_certificado(cert))
+        emitidos.append(_serializar_certificado(db, cert))
 
     db.commit()
     return {"emitidos": emitidos, "omitidos": omitidos}
@@ -228,7 +242,7 @@ def certificados_por_edicion(
     ).order_by(CertificadoNotas.numero_certificado, CertificadoNotas.id_certificado).all()
 
     pve, _, programa = resolver_edicion(db, id_edicion)
-    return [_serializar_certificado(c, None, pve, programa) for c in certificados]
+    return [_serializar_certificado(db, c, None, pve, programa) for c in certificados]
 
 
 @router.get("/{id_certificado}")
@@ -244,7 +258,7 @@ def obtener_certificado(
         raise HTTPException(status_code=404, detail="Certificado no encontrado")
     pve, _, programa = resolver_edicion(db, cert.id_programa_version_edicion)
     alumno = db.query(Alumno).filter(Alumno.id_alumno == cert.id_alumno).first()
-    return _serializar_certificado(cert, alumno, pve, programa)
+    return _serializar_certificado(db, cert, alumno, pve, programa)
 
 
 @router.post("/{id_certificado}/imprimir")
