@@ -160,6 +160,40 @@ def listar_por_alumno(id_detalle: int, db: Session = Depends(get_db), current_us
     ).all()
 
 
+@router.post("/aprobar-todos/{id_detalle}", response_model=list[ControlDocumentacionResponse])
+def aprobar_todos(id_detalle: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.aprobar"))):
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id_detalle
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    if detalle and es_alumno_actual(current_user, detalle.id_alumno, db):
+        raise HTTPException(status_code=403, detail="No podés aprobar tu propia documentación")
+
+    controles = db.query(ControlDocumentacion).options(
+        joinedload(ControlDocumentacion.requisito)
+    ).filter(
+        ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
+        ControlDocumentacion.estado.in_(["pendiente", "entregado"]),
+    ).all()
+
+    if not controles:
+        raise HTTPException(status_code=400, detail="No hay documentos pendientes por aprobar")
+
+    hoy = date.today()
+    for c in controles:
+        c.estado = "aceptado"
+        c.fecha_revision = hoy
+        c.observaciones = None
+    db.commit()
+
+    verificar_inscripcion_automatica(id_detalle, db)
+
+    for c in controles:
+        db.refresh(c)
+    return controles
+
+
 @router.patch("/{id}", response_model=ControlDocumentacionResponse)
 def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.aprobar"))):
     control = db.query(ControlDocumentacion).filter(
@@ -169,8 +203,6 @@ def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_
         raise HTTPException(status_code=404, detail="No encontrado")
 
     if data.estado in ["aceptado", "rechazado"]:
-        if not control.url_documento:
-            raise HTTPException(status_code=400, detail="Solo se puede aprobar o rechazar un documento que el estudiante haya subido")
         detalle = db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_detalle_programa_alumno == control.id_detalle_programa_alumno
         ).first()
