@@ -54,6 +54,8 @@ def _usuario_a_response(usuario: Usuario) -> UserAdminResponse:
     if usuario.alumno:
         extra["numero_registro"] = usuario.alumno.numero_registro
         extra["fecha_nacimiento"] = usuario.alumno.fecha_nacimiento
+        extra["pasaporte"] = usuario.alumno.pasaporte
+        extra["direccion"] = usuario.alumno.direccion
     if usuario.docente:
         extra["extension"] = usuario.docente.extension
         extra["grado"] = usuario.docente.grado
@@ -329,6 +331,7 @@ def crear_usuario(
             if True:
                 db.add(Alumno(
                     ci=ci_norm,
+                    pasaporte=data.pasaporte,
                     nombre=data.nombre.strip(),
                     apellido=data.apellido.strip(),
                     celular=data.celular,
@@ -336,6 +339,7 @@ def crear_usuario(
                     numero_registro=data.numero_registro,
                     fecha_nacimiento=data.fecha_nacimiento,
                     genero=data.genero,
+                    direccion=data.direccion,
                     id_usuario=usuario.id_usuario,
                 ))
 
@@ -435,6 +439,10 @@ def editar_usuario(
                 usuario.alumno.fecha_nacimiento = data.fecha_nacimiento
             if "genero" in enviados:
                 usuario.alumno.genero = data.genero
+            if "pasaporte" in enviados:
+                usuario.alumno.pasaporte = data.pasaporte
+            if "direccion" in enviados:
+                usuario.alumno.direccion = data.direccion
 
         if usuario.docente:
             if data.ci is not None and "ci" in enviados:
