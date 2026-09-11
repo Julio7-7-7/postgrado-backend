@@ -448,7 +448,8 @@ def inscripciones_por_edicion(
     if search:
         like = f"%{search}%"
         query = query.join(Alumno, DetalleProgramaAlumno.id_alumno == Alumno.id_alumno).filter(
-            Alumno.nombre.ilike(like) | Alumno.apellido.ilike(like) | Alumno.ci.ilike(like)
+            Alumno.nombre.ilike(like) | Alumno.apellido.ilike(like)
+            | Alumno.ci.ilike(like) | Alumno.celular.ilike(like)
         )
 
     total = query.count()
@@ -511,6 +512,7 @@ def inscripciones_por_edicion(
                 ci=alumno.ci,
                 numero_registro=alumno.numero_registro,
                 correo=alumno.correo,
+                celular=alumno.celular,
             ) if alumno else AlumnoBasico(id_alumno=0, nombre="N/A", apellido="", ci=None, correo=None),
             estado=reg.estado,
             modalidad=modalidad.nombre_modalidad if modalidad else "N/A",
