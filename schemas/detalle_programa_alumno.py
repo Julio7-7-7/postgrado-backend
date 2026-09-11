@@ -77,6 +77,7 @@ class InscripcionEdicionItem(BaseModel):
     alumno: AlumnoBasico
     estado: str
     modalidad: str
+    id_carrera: int | None = None
     carrera: str | None = None
     descuento_aplicado: float
     tipo_descuento: str | None = None

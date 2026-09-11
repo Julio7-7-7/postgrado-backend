@@ -514,6 +514,7 @@ def inscripciones_por_edicion(
             ) if alumno else AlumnoBasico(id_alumno=0, nombre="N/A", apellido="", ci=None, correo=None),
             estado=reg.estado,
             modalidad=modalidad.nombre_modalidad if modalidad else "N/A",
+            id_carrera=reg.id_carrera,
             carrera=carrera.nombre if carrera else None,
             descuento_aplicado=float(reg.descuento_aplicado) if reg.descuento_aplicado else 0,
             tipo_descuento=tipo_desc.nombre if tipo_desc else None,
