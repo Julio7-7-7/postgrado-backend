@@ -70,6 +70,7 @@ class AlumnoBasico(BaseModel):
     ci: str | None = None
     numero_registro: str | None = None
     correo: str | None = None
+    celular: str | None = None
 
 
 class InscripcionEdicionItem(BaseModel):
