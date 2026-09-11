@@ -15,6 +15,7 @@ from models.alumno import Alumno
 from models.control_documentacion import ControlDocumentacion
 from models.requisito import Requisito
 from models.modalidad_academica import ModalidadAcademica
+from models.carrera import Carrera
 from schemas.programa_version_edicion import (
     ProgramaVersionEdicionCreate,
     ProgramaVersionEdicionUpdate,
@@ -306,6 +307,7 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
 
     alumno_ids = {d.id_alumno for d in detalles}
     modalidad_ids = {d.id_modalidad_academica for d in detalles}
+    carrera_ids = {d.id_carrera for d in detalles if d.id_carrera}
     detalle_ids = [d.id_detalle_programa_alumno for d in detalles]
 
     alumnos_map = {
@@ -319,6 +321,11 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
             ModalidadAcademica.id_modalidad_academica.in_(modalidad_ids)
         ).all()
     } if modalidad_ids else {}
+
+    carreras_map = {
+        c.id_carrera: c
+        for c in db.query(Carrera).filter(Carrera.id_carrera.in_(carrera_ids)).all()
+    } if carrera_ids else {}
 
     controles_all = db.query(ControlDocumentacion).filter(
         ControlDocumentacion.id_detalle_programa_alumno.in_(detalle_ids)
@@ -363,6 +370,9 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
             "id_detalle_programa_alumno": detalle.id_detalle_programa_alumno,
             "id_modalidad_academica": detalle.id_modalidad_academica,
             "nombre_modalidad": modalidad.nombre_modalidad if modalidad else "N/A",
+            "id_carrera": detalle.id_carrera,
+            "carrera": (carreras_map.get(detalle.id_carrera).nombre
+                        if detalle.id_carrera and detalle.id_carrera in carreras_map else None),
             "estado": detalle.estado,
             "fecha_inscripcion": str(detalle.fecha_inscripcion) if detalle.fecha_inscripcion else None,
             "descuento_aplicado": float(detalle.descuento_aplicado) if detalle.descuento_aplicado else 0,
