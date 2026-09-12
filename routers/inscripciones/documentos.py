@@ -10,7 +10,7 @@ from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
 from schemas.control_documentacion import ControlDocumentacionCreate, ControlDocumentacionUpdate, ControlDocumentacionResponse, PaginatedControlDocumentacionResponse
 from schemas.auth import UserResponse
-from routers._utils import guardar_documento_base64, eliminar_foto, es_alumno_actual
+from routers._utils import guardar_documento_base64, eliminar_foto, es_alumno_actual, nombre_usuario
 
 router = APIRouter(
     prefix="/control-documentacion",
@@ -143,7 +143,7 @@ def listar(
     items = query.order_by(ControlDocumentacion.id_control_documentacion).offset(offset).limit(per_page).all()
 
     return PaginatedControlDocumentacionResponse(
-        items=items, total=total, page=page, per_page=per_page, pages=pages
+        items=_serializar_controles(db, items), total=total, page=page, per_page=per_page, pages=pages
     )
 
 
@@ -154,14 +154,24 @@ def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse =
     ).first()
     if not control:
         raise HTTPException(status_code=404, detail="No encontrado")
-    return control
+    return _serializar_controles(db, [control])[0]
 
 
 @router.get("/alumno/{id_detalle}", response_model=list[ControlDocumentacionResponse])
 def listar_por_alumno(id_detalle: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.revisar"))):
-    return db.query(ControlDocumentacion).filter(
+    return _serializar_controles(db, db.query(ControlDocumentacion).filter(
         ControlDocumentacion.id_detalle_programa_alumno == id_detalle
-    ).all()
+    ).all())
+
+
+def _serializar_controles(db: Session, controles) -> list[dict]:
+    return [
+        {
+            **ControlDocumentacionResponse.model_validate(c).model_dump(),
+            "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
+        }
+        for c in controles
+    ]
 
 
 @router.post("/aprobar-todos/{id_detalle}", response_model=list[ControlDocumentacionResponse])
@@ -195,13 +205,14 @@ def aprobar_todos(id_detalle: int, data: AprobarTodosRequest | None = None, db: 
         c.estado = "aceptado"
         c.fecha_revision = hoy
         c.observaciones = None
+        c.revisado_por_id_usuario = current_user.id_usuario
     db.commit()
 
     verificar_inscripcion_automatica(id_detalle, db)
 
     for c in controles:
         db.refresh(c)
-    return controles
+    return _serializar_controles(db, controles)
 
 
 @router.patch("/{id}", response_model=ControlDocumentacionResponse)
@@ -231,11 +242,13 @@ def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_
 
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(control, key, value)
+    if data.estado in ("aceptado", "rechazado"):
+        control.revisado_por_id_usuario = current_user.id_usuario
     db.commit()
     db.refresh(control)
 
     if data.estado == "aceptado":
         verificar_inscripcion_automatica(control.id_detalle_programa_alumno, db)
 
-    return control
+    return _serializar_controles(db, [control])[0]
 

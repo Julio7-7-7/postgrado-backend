@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, Date, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database import Base
@@ -14,6 +14,8 @@ class ControlDocumentacionContratacion(Base):
     url_documento = Column(String(500), nullable=True)
     estado = Column(String(20), nullable=False, default="pendiente")
     notas = Column(String(500), nullable=True)
+    revisado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
+    fecha_revision = Column(Date, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

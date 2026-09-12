@@ -9,6 +9,7 @@ from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.orden_pago import OrdenPago
 from models.transaccion_pago import TransaccionPago
 from routers.pagos.matriz import _cargar_movimientos, _serializar_pago
+from routers._utils import nombre_usuario
 from schemas.auth import UserResponse
 from schemas.transaccion_pago import TransaccionPagoBaja, TransaccionPagoResponse
 
@@ -19,7 +20,7 @@ router = APIRouter(
 )
 
 
-def _serializar_transaccion(t: TransaccionPago) -> dict:
+def _serializar_transaccion(t: TransaccionPago, db: Session | None = None) -> dict:
     return {
         "id_transaccion": t.id_transaccion,
         "id_detalle_programa_alumno": t.id_detalle_programa_alumno,
@@ -34,6 +35,8 @@ def _serializar_transaccion(t: TransaccionPago) -> dict:
         "anulado_por_id_usuario": t.anulado_por_id_usuario,
         "anulado_fecha": t.anulado_fecha.isoformat() if t.anulado_fecha else None,
         "creado_por_id_usuario": t.creado_por_id_usuario,
+        "cobrado_por_id_usuario": t.cobrado_por_id_usuario,
+        "cobrado_por": nombre_usuario(db, t.cobrado_por_id_usuario) if db else None,
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "updated_at": t.updated_at.isoformat() if t.updated_at else None,
         "pagos": [_serializar_pago(p) for p in t.pagos],
@@ -65,7 +68,7 @@ def mis_pagos(
     lista = sorted(transacciones.values(), key=lambda t: t.fecha_pago, reverse=True)
 
     return {
-        "transacciones": [_serializar_transaccion(t) for t in lista],
+        "transacciones": [_serializar_transaccion(t, db) for t in lista],
         "total_pagado": total_pagado,
     }
 
@@ -105,7 +108,7 @@ def anular_transaccion(
     db.flush()
     db.commit()
     db.refresh(transaccion)
-    return _serializar_transaccion(transaccion)
+    return _serializar_transaccion(transaccion, db)
 
 
 @router.get("/{id}", response_model=TransaccionPagoResponse)
@@ -117,4 +120,4 @@ def obtener_transaccion(
     transaccion = db.query(TransaccionPago).filter(TransaccionPago.id_transaccion == id).first()
     if not transaccion:
         raise HTTPException(status_code=404, detail="Transacción de pago no encontrada")
-    return _serializar_transaccion(transaccion)
+    return _serializar_transaccion(transaccion, db)

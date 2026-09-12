@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func as sql_func
@@ -34,7 +34,7 @@ from schemas.solicitud import (
     DestinosRecomendadosResponse,
 )
 from schemas.auth import UserResponse
-from routers._utils import guardar_documento_base64, inferir_tipo_movimiento, resolver_modulo_inicio
+from routers._utils import guardar_documento_base64, inferir_tipo_movimiento, resolver_modulo_inicio, nombre_usuario
 
 router = APIRouter(
     prefix="/solicitud",
@@ -212,6 +212,9 @@ def _load_con_detalle(solicitudes, db):
             dpa_estado=dpa.estado if dpa else None,
             dpa_modulo_inicio=dpa.modulo_inicio if dpa else None,
             dpa_id_modulo_inicio=dpa.id_modulo_inicio if dpa else None,
+            revisado_por_id_usuario=s.revisado_por_id_usuario,
+            revisado_por=nombre_usuario(db, s.revisado_por_id_usuario),
+            fecha_revision=s.fecha_revision,
             created_at=s.created_at,
             documentos=_build_docs_response(s.documentos, db),
             incorporacion=SolicitudIncorporacionResponse.model_validate(s.incorporacion) if s.incorporacion else None,
@@ -932,6 +935,8 @@ def aprobar(
             doc.estado = "aceptado"
 
     solicitud.estado = "aprobado"
+    solicitud.revisado_por_id_usuario = current_user.id_usuario
+    solicitud.fecha_revision = datetime.utcnow()
     db.commit()
     db.refresh(solicitud)
 
@@ -966,6 +971,8 @@ def rechazar(
 
     solicitud.estado = "rechazado"
     solicitud.motivo_rechazo = motivo_rechazo or None
+    solicitud.revisado_por_id_usuario = current_user.id_usuario
+    solicitud.fecha_revision = datetime.utcnow()
     db.commit()
     db.refresh(solicitud)
 

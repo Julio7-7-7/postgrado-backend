@@ -16,6 +16,7 @@ from models.control_documentacion import ControlDocumentacion
 from models.requisito import Requisito
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
+from routers._utils import nombre_usuario
 from schemas.programa_version_edicion import (
     ProgramaVersionEdicionCreate,
     ProgramaVersionEdicionUpdate,
@@ -362,6 +363,8 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
                 "url_documento": c.url_documento,
                 "fecha_entrega": str(c.fecha_entrega) if c.fecha_entrega else None,
                 "fecha_revision": str(c.fecha_revision) if c.fecha_revision else None,
+                "revisado_por_id_usuario": c.revisado_por_id_usuario,
+                "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
                 "observaciones": c.observaciones,
                 "requisito_nombre": requisito.nombre if requisito else f"Requisito #{c.id_requisito}",
             })

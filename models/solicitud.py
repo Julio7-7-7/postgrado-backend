@@ -20,6 +20,8 @@ class Solicitud(Base):
     estado = Column(String(20), nullable=False, default="pendiente")
     motivo = Column(Text, nullable=True)
     motivo_rechazo = Column(Text, nullable=True)
+    revisado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
+    fecha_revision = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
