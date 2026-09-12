@@ -42,12 +42,14 @@ class DetalleProgramaAlumnoCreate(DetalleProgramaAlumnoBase):
     pass
 
 class DetalleProgramaAlumnoUpdate(BaseModel):
+    id_modalidad_academica: int | None = None
     id_carrera: int | None = None
     id_tipo_descuento: int | None = None
     id_modulo_inicio: int | None = None
     modulo_inicio: int | None = None
     estado: EstadoDetalleAlumnoEnum | None = None
     fecha_inscripcion: date | None = None
+    motivo: str | None = None
 
 class DetalleProgramaAlumnoResponse(DetalleProgramaAlumnoBase):
     id_detalle_programa_alumno: int

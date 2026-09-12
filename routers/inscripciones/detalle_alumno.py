@@ -14,6 +14,10 @@ from models.programa_version import ProgramaVersion
 from models.control_documentacion import ControlDocumentacion
 from models.requisito import Requisito
 from models.alumno import Alumno
+from models.carrera import Carrera
+from models.usuario import Usuario
+from models.transaccion_pago import TransaccionPago
+from models.modalidad_requisito import ModalidadRequisito
 from models.historial_inscripcion import HistorialInscripcion
 from schemas.detalle_programa_alumno import (
     DetalleProgramaAlumnoCreate, DetalleProgramaAlumnoUpdate, DetalleProgramaAlumnoResponse,
@@ -184,6 +188,83 @@ def limpiar_control_descuento(id_detalle: int, id_tipo_descuento: int, db: Sessi
     ).all()
     for ctrl in controles:
         ctrl.obligatorio = False
+
+
+def _reconciliar_requisitos(id_detalle: int, id_modalidad_academica: int, id_tipo_descuento: int | None, db: Session):
+    """Recalcula el flag `obligatorio` de los controles existentes según lo que
+    exige la modalidad académica actual (∪ requisitos extra de la beca)."""
+    vinculos = db.query(ModalidadRequisito).filter(
+        ModalidadRequisito.id_modalidad_academica == id_modalidad_academica,
+    ).all()
+    requisito_ids = [v.id_requisito for v in vinculos]
+    if not requisito_ids:
+        return
+    requisitos = db.query(Requisito).filter(
+        Requisito.id_requisito.in_(requisito_ids),
+        Requisito.estado == "activo",
+        Requisito.nombre != "Carta de Solicitud de Incorporación",
+    ).all()
+    necesarios = {r.id_requisito for r in requisitos}
+
+    if id_tipo_descuento:
+        tipo_desc = db.query(TipoDescuento).options(
+            joinedload(TipoDescuento.requisitos)
+        ).filter(
+            TipoDescuento.id_tipo_descuento == id_tipo_descuento
+        ).first()
+        if tipo_desc:
+            necesarios |= {r.id_requisito for r in tipo_desc.requisitos}
+
+    controles = db.query(ControlDocumentacion).filter(
+        ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
+    ).all()
+    for ctrl in controles:
+        ctrl.obligatorio = ctrl.id_requisito in necesarios
+    db.flush()
+
+
+def _campo_valores_legibles(detalle, db: Session) -> dict:
+    modalidad = db.query(ModalidadAcademica).filter(
+        ModalidadAcademica.id_modalidad_academica == detalle.id_modalidad_academica
+    ).first()
+    carrera = None
+    if detalle.id_carrera:
+        carrera = db.query(Carrera).filter(Carrera.id_carrera == detalle.id_carrera).first()
+    beca = None
+    if detalle.id_tipo_descuento:
+        beca = db.query(TipoDescuento).filter(
+            TipoDescuento.id_tipo_descuento == detalle.id_tipo_descuento
+        ).first()
+
+    estado = detalle.estado.value if hasattr(detalle.estado, "value") else (detalle.estado or "")
+    return {
+        "Modalidad académica": modalidad.nombre_modalidad if modalidad else "—",
+        "Carrera": carrera.nombre if carrera else "Sin carrera",
+        "Beca / descuento": f"{beca.nombre} ({float(beca.porcentaje):g}%)" if beca else "Sin beca",
+        "Descuento aplicado": f"{float(detalle.descuento_aplicado or 0):g}%",
+        "Módulo de inicio": detalle.modulo_inicio if detalle.modulo_inicio else 1,
+        "Estado": estado.capitalize(),
+    }
+
+
+def _cambios_entre(antes: dict, despues: dict) -> list[dict]:
+    return [
+        {"campo": campo, "antes": antes[campo], "despues": despues[campo]}
+        for campo in despues
+        if antes.get(campo) != despues.get(campo)
+    ]
+
+
+def _registrar_modificacion(db: Session, id_dpa: int, cambios: list[dict], motivo: str | None, id_usuario: int | None):
+    db.add(HistorialInscripcion(
+        id_detalle_origen=id_dpa,
+        id_detalle_destino=id_dpa,
+        id_solicitud=None,
+        tipo_movimiento="modificacion",
+        motivo=motivo or None,
+        cambios=cambios or None,
+        id_usuario=id_usuario,
+    ))
 
 
 def validar_modalidad_programa(id_modalidad_academica: int, id_programa_version_edicion: int, db: Session):
@@ -553,12 +634,83 @@ def editar(id: int, data: DetalleProgramaAlumnoUpdate, db: Session = Depends(get
     if not detalle:
         raise HTTPException(status_code=404, detail="No encontrado")
 
+    antes = _campo_valores_legibles(detalle, db)
+    set_explicit = data.model_fields_set
+    campos_catalogo = {"id_modalidad_academica", "id_carrera", "id_tipo_descuento", "id_modulo_inicio", "modulo_inicio"}
+
+    if campos_catalogo & set_explicit and detalle.estado not in ("postulante", "observado", "inscrito"):
+        raise HTTPException(
+            status_code=400,
+            detail="Solo se puede corregir la inscripción mientras esté en 'postulante', "
+                   "'observado' o 'inscrito' (y no haya pagos confirmados)."
+        )
+
+    modalidad_cambio = (
+        "id_modalidad_academica" in set_explicit
+        and data.id_modalidad_academica is not None
+        and data.id_modalidad_academica != detalle.id_modalidad_academica
+    )
+    beca_cambio = (
+        "id_tipo_descuento" in set_explicit
+        and data.id_tipo_descuento != detalle.id_tipo_descuento
+    )
+
+    if (modalidad_cambio or beca_cambio):
+        ya_pago = db.query(TransaccionPago).filter(
+            TransaccionPago.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno,
+            TransaccionPago.estado == "confirmado",
+        ).first()
+        if ya_pago:
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede modificar la modalidad o la beca porque la inscripción ya tiene pagos registrados. "
+                       "Este caso se administra manualmente."
+            )
+
+    if modalidad_cambio:
+        modalidad_nueva = db.query(ModalidadAcademica).filter(
+            ModalidadAcademica.id_modalidad_academica == data.id_modalidad_academica
+        ).first()
+        if not modalidad_nueva:
+            raise HTTPException(status_code=404, detail="Modalidad académica no encontrada")
+        if modalidad_nueva.estado != "activo":
+            raise HTTPException(status_code=400, detail="La modalidad académica no está activa")
+
+        validar_modalidad_programa(data.id_modalidad_academica, detalle.id_programa_version_edicion, db)
+        nueva_carrera = detalle.id_carrera
+        if "id_carrera" in set_explicit:
+            nueva_carrera = data.id_carrera
+        if nueva_carrera:
+            validar_carrera_modalidad(data.id_modalidad_academica, nueva_carrera, db)
+        else:
+            validar_carrera_modalidad(data.id_modalidad_academica, None, db)
+
+        nuevo_id_td = data.id_tipo_descuento if "id_tipo_descuento" in set_explicit else detalle.id_tipo_descuento
+        if nuevo_id_td:
+            vinculo = db.query(ModalidadTipoDescuento).filter(
+                ModalidadTipoDescuento.id_modalidad_academica == data.id_modalidad_academica,
+                ModalidadTipoDescuento.id_tipo_descuento == nuevo_id_td,
+            ).first()
+            if not vinculo:
+                nombre_td = db.query(TipoDescuento).filter(
+                    TipoDescuento.id_tipo_descuento == nuevo_id_td
+                ).first()
+                nombre = nombre_td.nombre if nombre_td else str(nuevo_id_td)
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"La beca '{nombre}' no está disponible en la modalidad "
+                           f"'{modalidad_nueva.nombre_modalidad}'. Ajustá también la beca."
+                )
+
+        detalle.id_modalidad_academica = data.id_modalidad_academica
+
     old_id_tipo_descuento = detalle.id_tipo_descuento
-    new_id_tipo_descuento = data.id_tipo_descuento if "id_tipo_descuento" in data.model_fields_set else None
-    descuento_cambio = new_id_tipo_descuento is not None and new_id_tipo_descuento != old_id_tipo_descuento
+    new_id_tipo_descuento = data.id_tipo_descuento if "id_tipo_descuento" in set_explicit else None
 
     update_data = data.model_dump(exclude_unset=True)
     update_data.pop("descuento_aplicado", None)
+    update_data.pop("id_modalidad_academica", None)
+    update_data.pop("motivo", None)
 
     if "id_modulo_inicio" in update_data and update_data["id_modulo_inicio"] is not None:
         id_mod, mod_orden = resolver_modulo_inicio(
@@ -575,25 +727,56 @@ def editar(id: int, data: DetalleProgramaAlumnoUpdate, db: Session = Depends(get
 
     if "estado" in update_data and update_data["estado"] is not None:
         _validar_transicion_estado(detalle.estado, update_data["estado"])
+        update_data["estado"] = update_data["estado"].value
 
     for key, value in update_data.items():
         setattr(detalle, key, value)
 
-    if descuento_cambio:
+    if beca_cambio:
         if new_id_tipo_descuento:
             td = _validar_descuento(new_id_tipo_descuento, detalle.id_modalidad_academica, detalle.id_alumno, db)
             detalle.descuento_aplicado = float(td.porcentaje)
         else:
             detalle.descuento_aplicado = 0.0
+    elif modalidad_cambio:
+        if detalle.id_tipo_descuento:
+            td = _validar_descuento(detalle.id_tipo_descuento, detalle.id_modalidad_academica, detalle.id_alumno, db)
+            detalle.descuento_aplicado = float(td.porcentaje)
+        else:
+            detalle.descuento_aplicado = 0.0
 
-    if descuento_cambio:
-        if old_id_tipo_descuento:
-            limpiar_control_descuento(detalle.id_detalle_programa_alumno, old_id_tipo_descuento, db)
-        if new_id_tipo_descuento:
-            generar_control_descuento(detalle.id_detalle_programa_alumno, detalle.id_modalidad_academica, new_id_tipo_descuento, db)
+    if modalidad_cambio or beca_cambio:
+        if beca_cambio:
+            if old_id_tipo_descuento:
+                limpiar_control_descuento(detalle.id_detalle_programa_alumno, old_id_tipo_descuento, db)
+            if new_id_tipo_descuento:
+                generar_control_descuento(detalle.id_detalle_programa_alumno, detalle.id_modalidad_academica, new_id_tipo_descuento, db)
+        elif detalle.id_tipo_descuento:
+            generar_control_descuento(detalle.id_detalle_programa_alumno, detalle.id_modalidad_academica, detalle.id_tipo_descuento, db)
 
+        generar_control_documentacion(detalle.id_detalle_programa_alumno, detalle.id_modalidad_academica, db)
+        _reconciliar_requisitos(detalle.id_detalle_programa_alumno, detalle.id_modalidad_academica, detalle.id_tipo_descuento, db)
+
+    motivo = (data.motivo or "").strip()
+    despues = _campo_valores_legibles(detalle, db)
+    cambios = _cambios_entre(antes, despues)
+    if not cambios:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="No se detectaron cambios en la inscripción."
+        )
+    if not motivo:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="El motivo de la corrección es obligatorio: queda registrado en el historial para auditoría."
+        )
+
+    _registrar_modificacion(db, detalle.id_detalle_programa_alumno, cambios, motivo, current_user.id_usuario)
     db.commit()
     db.refresh(detalle)
+
     return _cargar_con_relations(
         db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_detalle_programa_alumno == id
@@ -673,6 +856,12 @@ def historial_movimientos(
             "modulo_inicio": i.modulo_inicio,
         }
 
+    usuario_ids = {m.id_usuario for m in movimientos if m.id_usuario}
+    usuarios = db.query(Usuario.id_usuario, Usuario.email).filter(
+        Usuario.id_usuario.in_(usuario_ids)
+    ).all() if usuario_ids else []
+    usuario_map = {u.id_usuario: u.email for u in usuarios}
+
     historial_data = []
     for h in movimientos:
         historial_data.append({
@@ -682,6 +871,8 @@ def historial_movimientos(
             "origen": ins_map.get(h.id_detalle_origen, {}),
             "destino": ins_map.get(h.id_detalle_destino, {}),
             "motivo": h.motivo,
+            "cambios": h.cambios,
+            "usuario": usuario_map.get(h.id_usuario),
             "fecha": str(h.created_at),
         })
 
