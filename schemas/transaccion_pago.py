@@ -22,6 +22,8 @@ class TransaccionPagoResponse(BaseModel):
     anulado_por_id_usuario: int | None
     anulado_fecha: datetime | None
     creado_por_id_usuario: int | None
+    cobrado_por_id_usuario: int | None
+    cobrado_por: str | None = None
     created_at: datetime
     updated_at: datetime
     pagos: list[PagoItemResponse] = []

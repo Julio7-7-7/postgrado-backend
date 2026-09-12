@@ -15,6 +15,7 @@ class ControlDocumentacion(Base):
     fecha_entrega = Column(Date, nullable=True)
     fecha_revision = Column(Date, nullable=True)
     observaciones = Column(String(500), nullable=True)
+    revisado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

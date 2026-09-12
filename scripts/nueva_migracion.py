@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, ".")
-from database import ENV, load_dotenv  # noqa: E402
+from dotenv import load_dotenv  # noqa: E402
 
 
 def main() -> None:
@@ -17,7 +17,7 @@ def main() -> None:
         print("Uso: venv/bin/python scripts/nueva_migracion.py \"<mensaje>\"")
         sys.exit(1)
     mensaje = " ".join(sys.argv[1:])
-    load_dotenv(".env.prod" if ENV == "production" else ".env")
+    load_dotenv(".env")
     result = subprocess.run(
         ["venv/bin/alembic", "revision", "-m", mensaje],
         capture_output=True,

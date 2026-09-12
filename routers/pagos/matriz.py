@@ -604,6 +604,7 @@ def transcript_pagos(
                     "anulado_fecha": t.anulado_fecha.isoformat() if t.anulado_fecha else None,
                     "anulado_por": _nombre_usuario(db, t.anulado_por_id_usuario),
                     "creado_por": _nombre_usuario(db, t.creado_por_id_usuario),
+                    "cobrado_por": _nombre_usuario(db, t.cobrado_por_id_usuario),
                     "asignaciones": [],
                 })
         trans_by_id = {x["id_transaccion"]: x for x in transacciones}

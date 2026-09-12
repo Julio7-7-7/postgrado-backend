@@ -19,6 +19,7 @@ class TransaccionPago(Base):
     anulado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     anulado_fecha = Column(DateTime, nullable=True)
     creado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
+    cobrado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

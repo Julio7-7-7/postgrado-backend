@@ -347,6 +347,7 @@ def pagar_orden(
         codigo_boleta=codigo_boleta,
         estado="confirmado",
         creado_por_id_usuario=current_user.id_usuario,
+        cobrado_por_id_usuario=current_user.id_usuario,
     )
     db.add(transaccion)
     db.flush()
@@ -363,4 +364,4 @@ def pagar_orden(
 
     db.commit()
     db.refresh(transaccion)
-    return _serializar_transaccion(transaccion)
+    return _serializar_transaccion(transaccion, db)

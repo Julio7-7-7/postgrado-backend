@@ -33,6 +33,8 @@ class ControlDocumentacionUpdate(BaseModel):
 class ControlDocumentacionResponse(ControlDocumentacionBase):
     id_control_documentacion: int
     requisito: RequisitoResponse
+    revisado_por_id_usuario: int | None = None
+    revisado_por: str | None = None
     created_at: datetime
     updated_at: datetime
 
