@@ -133,3 +133,5 @@ class AutoInscribirRequest(BaseModel):
     id_modulo_inicio: int | None = None
     modulo_inicio: int = 1
     numero_registro: str | None = None
+    numero_titulo_provision: str | None = None
+    numero_formulario_descuento: str | None = None

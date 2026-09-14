@@ -7,6 +7,18 @@ class GeneroEnum(str, Enum):
     femenino = "femenino"
 
 
+class ExtensionEnum(str, Enum):
+    lp = "LP"
+    cb = "CB"
+    sc = "SC"
+    ch = "CH"
+    oru = "OR"
+    pt = "PT"
+    trj = "TRJ"
+    bn = "BN"
+    pd = "PD"
+
+
 class ModalidadEnum(str, Enum):
     presencial = "presencial"
     virtual = "virtual"

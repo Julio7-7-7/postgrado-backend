@@ -29,6 +29,8 @@ class DetalleProgramaAlumnoBase(BaseModel):
     modulo_inicio: int = 1
     estado: EstadoDetalleAlumnoEnum = EstadoDetalleAlumnoEnum.postulante
     es_incorporacion: bool = False
+    numero_titulo_provision: str | None = None
+    numero_formulario_descuento: str | None = None
     fecha_inscripcion: date | None = None
 
     @field_validator("descuento_aplicado")
@@ -38,8 +40,13 @@ class DetalleProgramaAlumnoBase(BaseModel):
             raise ValueError("El descuento debe estar entre 0 y 100")
         return v
 
+    def check_sin_espacios(self, v: str | None) -> str | None:
+        if v is not None:
+            v = v.strip()
+        return v or None
+
 class DetalleProgramaAlumnoCreate(DetalleProgramaAlumnoBase):
-    pass
+    numero_registro: str | None = None
 
 class DetalleProgramaAlumnoHistoricoCreate(BaseModel):
     """Carga histórica (backfill): crea/inscribe un alumno en una edición ya cerrada."""
@@ -56,6 +63,8 @@ class DetalleProgramaAlumnoUpdate(BaseModel):
     id_modulo_inicio: int | None = None
     modulo_inicio: int | None = None
     estado: EstadoDetalleAlumnoEnum | None = None
+    numero_titulo_provision: str | None = None
+    numero_formulario_descuento: str | None = None
     fecha_inscripcion: date | None = None
     motivo: str | None = None
 
@@ -79,6 +88,7 @@ class AlumnoBasico(BaseModel):
     apellido: str
     ci: str | None = None
     numero_registro: str | None = None
+    extension: str | None = None
     correo: str | None = None
     celular: str | None = None
 
@@ -95,6 +105,8 @@ class InscripcionEdicionItem(BaseModel):
     id_modulo_inicio: int | None = None
     modulo_inicio: int
     es_incorporacion: bool = False
+    numero_titulo_provision: str | None = None
+    numero_formulario_descuento: str | None = None
     fecha_inscripcion: str | None = None
     carga_historica: bool = False
     docs_completados: int

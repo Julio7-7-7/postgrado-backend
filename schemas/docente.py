@@ -2,24 +2,13 @@ import re
 from pydantic import BaseModel, ConfigDict, field_validator
 from datetime import datetime
 from enum import Enum
-from schemas.enums import GeneroEnum
+from schemas.enums import GeneroEnum, ExtensionEnum
 
 EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
 class EstadoDocenteEnum(str, Enum):
     activo = "activo"
     inactivo = "inactivo"
-
-class ExtensionEnum(str, Enum):
-    lp = "LP"
-    cb = "CB"
-    sc = "SC"
-    ch = "CH"
-    oru = "OR"
-    pt = "PT"
-    trj = "TRJ"
-    bn = "BN"
-    pd = "PD"
 
 class GradoEnum(str, Enum):
     dr = "Dr."

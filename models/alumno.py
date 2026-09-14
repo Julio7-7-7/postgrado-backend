@@ -10,6 +10,7 @@ class Alumno(Base):
     ci = Column(String(20), nullable=True, unique=True)
     pasaporte = Column(String(30), nullable=True, unique=True)
     numero_registro = Column(String(30), nullable=True)
+    extension = Column(String(5), nullable=True)
     nombre = Column(String(100), nullable=False)
     apellido = Column(String(100), nullable=False)
     fecha_nacimiento = Column(Date, nullable=True)
