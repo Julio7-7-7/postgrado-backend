@@ -1,6 +1,7 @@
 from routers.auth import login, permisos
 from routers.personas import alumnos as persona_alumnos
 from routers.personas import docentes as persona_docentes
+from routers.personas import administrativos as persona_administrativos
 from routers.personas import usuarios, roles, persona
 from routers.academicos import (
     programas, programa_version, programa_version_edicion,
@@ -28,6 +29,7 @@ all_routers = [
     # Personas
     persona_alumnos.router,
     persona_docentes.router,
+    persona_administrativos.router,
     usuarios.router,
     roles.router,
     persona.router,

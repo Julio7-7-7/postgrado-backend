@@ -86,6 +86,8 @@ def seed():
         "docentes.ver", "docentes.crear", "docentes.editar", "docentes.eliminar",
         "contrataciones.ver", "contrataciones.crear", "contrataciones.editar", "contrataciones.eliminar",
 
+        "administrativos.ver", "administrativos.crear", "administrativos.editar",
+
         "alumnos.ver", "alumnos.crear", "alumnos.editar",
         "solicitudes.aprobar",
         "documentos.revisar", "documentos.aprobar",
@@ -584,6 +586,9 @@ def _descripcion_permiso(codigo: str) -> str:
         "docentes.crear": "Crear docentes",
         "docentes.editar": "Editar docentes",
         "docentes.eliminar": "Eliminar docentes",
+        "administrativos.ver": "Ver listado de administrativos",
+        "administrativos.crear": "Crear administrativos",
+        "administrativos.editar": "Editar administrativos",
         "contrataciones.ver": "Ver contrataciones",
         "contrataciones.crear": "Crear contrataciones",
         "contrataciones.editar": "Editar contrataciones",
