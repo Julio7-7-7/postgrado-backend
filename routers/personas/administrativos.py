@@ -37,7 +37,7 @@ def _roles_desde_ids(db: Session, roles_ids: list[int]) -> dict[int, Rol]:
 
 def _asignar_roles(db: Session, id_usuario: int, roles_ids: list[int]) -> None:
     # Un usuario puede tener varios roles; solo se agregan los indicados (sin quitar los existentes).
-    for id_rol in roles_ids:
+    for id_rol in dict.fromkeys(roles_ids):
         existe = db.query(UsuarioRol).filter(
             UsuarioRol.id_usuario == id_usuario,
             UsuarioRol.id_rol == id_rol,
@@ -211,11 +211,12 @@ def crear(
         db.flush()
         usuario_creado = True
 
-        _asignar_roles(db, usuario.id_usuario, data.roles)
-        # Rol base alumno siempre se agrega a todo usuario nuevo (igual que crear usuario)
+        # Rol base alumno SIEMPRE se agrega a todo usuario nuevo (igual que crear usuario).
+        # El form ya puede incluir el base en data.roles; se unifican en un set para no
+        # violar la PK (usuario_roles.id_usuario, id_rol) con el mismo rol repetido.
         rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
-        if rol_alumno:
-            _asignar_roles(db, usuario.id_usuario, [rol_alumno.id_rol])
+        roles_finales = list(dict.fromkeys([*data.roles, rol_alumno.id_rol])) if rol_alumno else list(data.roles)
+        _asignar_roles(db, usuario.id_usuario, roles_finales)
 
         # Perfil de alumno se crea junto con el administrativo (igual que crear usuario)
         db.add(Alumno(
@@ -230,7 +231,15 @@ def crear(
     if not usuario_creado:
         _asignar_roles(db, usuario.id_usuario, data.roles)
 
-    cargo = data.cargo or (roles_map[data.roles[0]].nombre if data.roles else None)
+    if data.cargo:
+        cargo = data.cargo
+    else:
+        # Cargo por defecto = nombre del primer rol administrativo marcado (se salta el
+        # rol base alumno, que también viaja en data.roles desde el form).
+        rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
+        base_id = rol_alumno.id_rol if rol_alumno else None
+        primero = next((r for r in data.roles if r != base_id), data.roles[0] if data.roles else None)
+        cargo = roles_map[primero].nombre if primero else None
     nuevo = Administrativo(
         ci=data.ci,
         nombre=data.nombre,
