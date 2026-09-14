@@ -13,7 +13,18 @@ import os
 
 security = HTTPBearer()
 
-SECRET_KEY = os.getenv("SECRET_KEY", "fallback-dev-key")
+# En producción la SECRET_KEY es obligatoria: el fallback conocido permitiría
+# falsificar tokens JWT. En local (default) se conserva el valor de desarrollo
+# para que un git pull arranque sin configuración previa.
+if os.getenv("APP_ENV") == "production":
+    SECRET_KEY = os.getenv("SECRET_KEY")
+    if not SECRET_KEY:
+        raise RuntimeError(
+            "Falta la variable de entorno SECRET_KEY. "
+            "En producción no se permite usar el secreto por defecto."
+        )
+else:
+    SECRET_KEY = os.getenv("SECRET_KEY", "fallback-dev-key")
 
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 
