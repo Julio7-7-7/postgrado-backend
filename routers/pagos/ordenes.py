@@ -39,7 +39,10 @@ def _items_desde_plan(plan: list) -> list:
         {
             "tipo": "matricula" if dpm is None else "cuota",
             "id_detalle_programa_modulo": dpm.id_detalle_programa_modulo if dpm else None,
-            "concepto": "Matrícula" if dpm is None else f"Cuota {dpm.orden}",
+            "concepto": "Matrícula" if dpm is None else (
+                f"Cuota {dpm.orden} del Módulo {dpm.modulo.nombre_modulo}"
+                if dpm.modulo else f"Cuota {dpm.orden}"
+            ),
             "monto": round(m, 2),
         }
         for dpm, m in plan
@@ -347,6 +350,7 @@ def pagar_orden(
         codigo_boleta=codigo_boleta,
         estado="confirmado",
         creado_por_id_usuario=current_user.id_usuario,
+        cobrado_por_id_usuario=current_user.id_usuario,
     )
     db.add(transaccion)
     db.flush()
@@ -363,4 +367,4 @@ def pagar_orden(
 
     db.commit()
     db.refresh(transaccion)
-    return _serializar_transaccion(transaccion)
+    return _serializar_transaccion(transaccion, db)

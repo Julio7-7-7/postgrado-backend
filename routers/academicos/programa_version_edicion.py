@@ -16,6 +16,7 @@ from models.control_documentacion import ControlDocumentacion
 from models.requisito import Requisito
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
+from routers._utils import nombre_usuario
 from schemas.programa_version_edicion import (
     ProgramaVersionEdicionCreate,
     ProgramaVersionEdicionUpdate,
@@ -93,7 +94,7 @@ def validar_fechas(fecha_inicio: date | None, fecha_fin: date | None, tipo: Tipo
                 detail="La fecha de fin debe ser posterior a la fecha de inicio"
             )
 
-        if tipo.duracion_minima_meses:
+        if not es_historico and tipo.duracion_minima_meses:
             diff_meses = (fecha_fin.year - fecha_inicio.year) * 12 + (fecha_fin.month - fecha_inicio.month)
             if fecha_fin.day < fecha_inicio.day:
                 diff_meses -= 1
@@ -173,7 +174,7 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
         edicion=num_edicion,
         semestre=semestre,
         anio=anio,
-        estado="programado"
+        estado="finalizado" if data.es_historico else "programado"
     )
     db.add(nueva)
     db.flush()
@@ -195,7 +196,7 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
             id_programa_version_edicion=nueva.id_programa_version_edicion,
             id_modulo=modulo.id_modulo,
             orden=orden,
-            estado="programado"
+            estado="finalizado" if data.es_historico else "programado"
         )
         db.add(detalle)
 
@@ -280,8 +281,22 @@ def editar(id: int, data: ProgramaVersionEdicionUpdate, db: Session = Depends(ge
         fecha_inicio = update_data.get("fecha_inicio", pve.fecha_inicio)
         validar_gestion_fecha(semestre, anio, fecha_inicio, es_historico=historico)
 
+    # Sellado: una vez marcada como histórica, no se puede desmarcar.
+    if "es_historico" in update_data and pve.es_historico and not update_data["es_historico"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Una edición marcada como histórica no se puede desmarcar",
+        )
+
     for key, value in update_data.items():
         setattr(pve, key, value)
+
+    # Regla: es_historico → siempre finalizada y sus módulos finalizados (no se vuelve a ofertar).
+    if pve.es_historico:
+        pve.estado = "finalizado"
+        for dpm in pve.detalles_modulo:
+            if dpm.estado != "finalizado":
+                dpm.estado = "finalizado"
 
     db.commit()
     pve = query_base(db).filter(
@@ -362,6 +377,8 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
                 "url_documento": c.url_documento,
                 "fecha_entrega": str(c.fecha_entrega) if c.fecha_entrega else None,
                 "fecha_revision": str(c.fecha_revision) if c.fecha_revision else None,
+                "revisado_por_id_usuario": c.revisado_por_id_usuario,
+                "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
                 "observaciones": c.observaciones,
                 "requisito_nombre": requisito.nombre if requisito else f"Requisito #{c.id_requisito}",
             })

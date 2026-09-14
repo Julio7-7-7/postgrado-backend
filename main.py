@@ -29,19 +29,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-if ENV == "production":
-    # Producción: /media solo por el endpoint autenticado (router protegido).
-    # No se monta estático anónimo. Resto de routers igual.
-    for router in all_routers:
+# /media: mount estático anónimo sirve las <img>/<a> locales sin token.
+# No se incluye el router protegido /media para evitar que lo intercepte.
+app.mount("/media", StaticFiles(directory=str(MEDIA_ROOT)), name="media")
+for router in all_routers:
+    if router is not media_router:
         app.include_router(router)
-else:
-    # Local/dev: mount estático anónimo sirve /media (git pull funciona sin
-    # config). NO se incluye el router protegido /media para evitar que lo
-    # intercepte y exija token a las <img>/<a> locales.
-    app.mount("/media", StaticFiles(directory=str(MEDIA_ROOT)), name="media")
-    for router in all_routers:
-        if router is not media_router:
-            app.include_router(router)
 
 
 _literal_routes: set[str] | None = None

@@ -55,8 +55,10 @@ class OrdenPagoResponse(BaseModel):
     estado: str
     motivo_anulacion: str | None
     anulado_por_id_usuario: int | None
+    anulado_por: str | None
     anulado_fecha: datetime | None
     creado_por_id_usuario: int | None
+    creado_por: str | None
     created_at: datetime
     updated_at: datetime
     id_transaccion: int | None

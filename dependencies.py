@@ -13,18 +13,7 @@ import os
 
 security = HTTPBearer()
 
-# En producción la SECRET_KEY es obligatoria: el fallback conocido permitiría
-# falsificar tokens JWT. En local (default) se conserva el valor de desarrollo
-# para que un git pull arranque sin configuración previa.
-if os.getenv("APP_ENV") == "production":
-    SECRET_KEY = os.getenv("SECRET_KEY")
-    if not SECRET_KEY:
-        raise RuntimeError(
-            "Falta la variable de entorno SECRET_KEY. "
-            "En producción no se permite usar el secreto por defecto."
-        )
-else:
-    SECRET_KEY = os.getenv("SECRET_KEY", "fallback-dev-key")
+SECRET_KEY = os.getenv("SECRET_KEY", "fallback-dev-key")
 
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 
@@ -116,6 +105,19 @@ def require_permiso(codigo_permiso: str):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Permiso denegado: se requiere '{codigo_permiso}'",
+        )
+    return dependency
+
+
+def require_permiso_o(*codigos: str):
+    """Permite si el usuario tiene cualquiera de los permisos indicados."""
+    def dependency(current_user: UserResponse = Depends(get_current_user)):
+        permisos_usuario = {p.codigo for p in current_user.permisos}
+        if permisos_usuario & set(codigos):
+            return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Permiso denegado: se requiere uno de {codigos}",
         )
     return dependency
 

@@ -100,6 +100,9 @@ class SolicitudConDetalle(BaseModel):
     dpa_estado: str | None = None
     dpa_modulo_inicio: int | None = None
     dpa_id_modulo_inicio: int | None = None
+    revisado_por_id_usuario: int | None = None
+    revisado_por: str | None = None
+    fecha_revision: datetime | None = None
     created_at: datetime
     documentos: list[DocumentoSolicitudResponse] = []
     incorporacion: SolicitudIncorporacionResponse | None = None

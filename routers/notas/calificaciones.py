@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
-from dependencies import get_current_user, require_permiso
+from dependencies import get_current_user, require_permiso, require_permiso_o
 from models.nota import Nota
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.detalle_programa_modulo import DetalleProgramaModulo
@@ -48,6 +48,24 @@ def _es_modulo_en_curso(db: Session, id_dpm: int) -> bool:
         DetalleProgramaModulo.id_detalle_programa_modulo == id_dpm
     ).first()
     return dm is not None and dm.estado == "en_curso"
+
+
+def _edicion_de_modulo(db: Session, id_dpm: int) -> int | None:
+    dm = db.query(DetalleProgramaModulo.id_programa_version_edicion).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == id_dpm
+    ).first()
+    return dm[0] if dm else None
+
+
+def _es_carga_historica(db: Session, id_edicion: int, user: UserResponse) -> bool:
+    """Modo carga histórica (backfill): la edición es histórica y el usuario tiene el permiso dedicado.
+    Relaja el requisito de 'módulo en curso' y de 'docente responsable' para las notas."""
+    if not any(p.codigo == "carga_historica" for p in user.permisos):
+        return False
+    pve = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.id_programa_version_edicion == id_edicion
+    ).first()
+    return bool(pve and pve.es_historico)
 
 
 @router.get("/por-edicion/{id_edicion}", response_model=NotasEdicionResponse)
@@ -155,8 +173,10 @@ def notas_por_edicion(
 
 
 @router.post("/", response_model=NotaResponse, status_code=201)
-def crear_nota(data: NotaCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("notas.subir"))):
-    if not _es_docente(current_user) or not current_user.id_profile:
+def crear_nota(data: NotaCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso_o("notas.subir", "carga_historica"))):
+    if not (_es_docente(current_user) and current_user.id_profile) and not any(
+        p.codigo == "carga_historica" for p in current_user.permisos
+    ):
         raise HTTPException(status_code=403, detail="Solo el docente responsable puede cargar notas")
 
     detalle = db.query(DetalleProgramaAlumno).filter(
@@ -180,17 +200,19 @@ def crear_nota(data: NotaCreate, db: Session = Depends(get_db), current_user: Us
     if not dm:
         raise HTTPException(status_code=404, detail="Módulo no encontrado")
 
-    if not _tiene_contratacion(db, dm.id_detalle_programa_modulo, current_user.id_profile):
-        raise HTTPException(
-            status_code=403,
-            detail="El módulo no está asignado a este docente",
-        )
+    es_carga = _es_carga_historica(db, dm.id_programa_version_edicion, current_user)
+    if not es_carga:
+        if not _tiene_contratacion(db, dm.id_detalle_programa_modulo, current_user.id_profile):
+            raise HTTPException(
+                status_code=403,
+                detail="El módulo no está asignado a este docente",
+            )
 
-    if dm.estado != "en_curso":
-        raise HTTPException(
-            status_code=400,
-            detail="Solo se pueden registrar notas de un módulo en curso",
-        )
+        if dm.estado != "en_curso":
+            raise HTTPException(
+                status_code=400,
+                detail="Solo se pueden registrar notas de un módulo en curso",
+            )
 
     if dm.id_programa_version_edicion != detalle.id_programa_version_edicion:
         raise HTTPException(
@@ -223,26 +245,28 @@ def editar_nota(
     id: int,
     data: NotaUpdate,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("notas.subir"))
+    current_user: UserResponse = Depends(require_permiso_o("notas.subir", "carga_historica")),
 ):
-    if not _es_docente(current_user) or not current_user.id_profile:
-        raise HTTPException(status_code=403, detail="Solo el docente responsable puede editar notas")
-
     nota = db.query(Nota).filter(Nota.id_nota == id).first()
     if not nota:
         raise HTTPException(status_code=404, detail="Nota no encontrada")
 
-    if not _tiene_contratacion(db, nota.id_detalle_programa_modulo, current_user.id_profile):
-        raise HTTPException(
-            status_code=403,
-            detail="El módulo no está asignado a este docente",
-        )
+    es_carga = _es_carga_historica(db, _edicion_de_modulo(db, nota.id_detalle_programa_modulo), current_user)
+    if not es_carga:
+        if not _es_docente(current_user) or not current_user.id_profile:
+            raise HTTPException(status_code=403, detail="Solo el docente responsable puede editar notas")
 
-    if not _es_modulo_en_curso(db, nota.id_detalle_programa_modulo):
-        raise HTTPException(
-            status_code=400,
-            detail="Solo se pueden editar notas de un módulo en curso",
-        )
+        if not _tiene_contratacion(db, nota.id_detalle_programa_modulo, current_user.id_profile):
+            raise HTTPException(
+                status_code=403,
+                detail="El módulo no está asignado a este docente",
+            )
+
+        if not _es_modulo_en_curso(db, nota.id_detalle_programa_modulo):
+            raise HTTPException(
+                status_code=400,
+                detail="Solo se pueden editar notas de un módulo en curso",
+            )
 
     if data.nota is not None and (float(data.nota) < 0 or float(data.nota) > 100):
         raise HTTPException(status_code=400, detail="La nota debe estar entre 0 y 100")

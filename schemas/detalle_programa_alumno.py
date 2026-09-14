@@ -2,7 +2,7 @@ from datetime import datetime, date
 from decimal import Decimal
 from enum import Enum
 from pydantic import BaseModel, ConfigDict, field_validator
-from schemas.alumno import AlumnoResponse
+from schemas.alumno import AlumnoBase, AlumnoResponse
 from schemas.modalidad_academica import ModalidadAcademicaResponse
 from schemas.carrera import CarreraResponse
 from schemas.programa_version_edicion import ProgramaVersionEdicionResponse
@@ -41,13 +41,23 @@ class DetalleProgramaAlumnoBase(BaseModel):
 class DetalleProgramaAlumnoCreate(DetalleProgramaAlumnoBase):
     pass
 
+class DetalleProgramaAlumnoHistoricoCreate(BaseModel):
+    """Carga histórica (backfill): crea/inscribe un alumno en una edición ya cerrada."""
+    id_programa_version_edicion: int
+    id_modalidad_academica: int
+    id_carrera: int | None = None
+    fecha_inscripcion: date | None = None
+    alumno: AlumnoBase
+
 class DetalleProgramaAlumnoUpdate(BaseModel):
+    id_modalidad_academica: int | None = None
     id_carrera: int | None = None
     id_tipo_descuento: int | None = None
     id_modulo_inicio: int | None = None
     modulo_inicio: int | None = None
     estado: EstadoDetalleAlumnoEnum | None = None
     fecha_inscripcion: date | None = None
+    motivo: str | None = None
 
 class DetalleProgramaAlumnoResponse(DetalleProgramaAlumnoBase):
     id_detalle_programa_alumno: int
@@ -86,6 +96,7 @@ class InscripcionEdicionItem(BaseModel):
     modulo_inicio: int
     es_incorporacion: bool = False
     fecha_inscripcion: str | None = None
+    carga_historica: bool = False
     docs_completados: int
     docs_total: int
 

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session, joinedload
+from datetime import date
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.control_documentacion_contratacion import ControlDocumentacionContratacion
@@ -11,6 +12,7 @@ from schemas.control_documentacion_contratacion import (
     ControlDocContratacionResponse,
 )
 from schemas.auth import UserResponse
+from routers._utils import nombre_usuario
 import uuid
 import os
 import logging
@@ -93,7 +95,18 @@ def _cargar_con_relations(query):
     return query.options(
         joinedload(ControlDocumentacionContratacion.requisito),
         joinedload(ControlDocumentacionContratacion.etapa),
+        joinedload(ControlDocumentacionContratacion.contratacion),
     )
+
+
+def _serializar_docs(db: Session, docs) -> list[dict]:
+    return [
+        {
+            **ControlDocContratacionResponse.model_validate(d).model_dump(),
+            "revisado_por": nombre_usuario(db, d.revisado_por_id_usuario),
+        }
+        for d in docs
+    ]
 
 
 @router.get("/", response_model=list[ControlDocContratacionResponse])
@@ -108,10 +121,10 @@ def listar(
         query = query.filter(ControlDocumentacionContratacion.id_contratacion == contratacion_id)
     if etapa_id:
         query = query.filter(ControlDocumentacionContratacion.id_etapa == etapa_id)
-    return _cargar_con_relations(query.order_by(
+    return _serializar_docs(db, _cargar_con_relations(query.order_by(
         ControlDocumentacionContratacion.id_etapa.asc(),
         ControlDocumentacionContratacion.id_control_doc_contratacion.asc(),
-    )).all()
+    )).all())
 
 
 @router.get("/{id}", response_model=ControlDocContratacionResponse)
@@ -121,7 +134,7 @@ def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse =
     ).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
-    return doc
+    return _serializar_docs(db, [doc])[0]
 
 
 @router.post("/inicializar/{id_contratacion}", response_model=list[ControlDocContratacionResponse], status_code=201)
@@ -136,9 +149,9 @@ def inicializar_documentos(id_contratacion: int, db: Session = Depends(get_db), 
     if not inicializado:
         raise HTTPException(status_code=400, detail="No hay etapas configuradas para el tipo de programa de esta contratación o ya existen documentos")
 
-    return _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
+    return _serializar_docs(db, _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
         ControlDocumentacionContratacion.id_contratacion == id_contratacion
-    ).all()
+    ).all())
 
 
 @router.post("/{id}/subir", response_model=ControlDocContratacionResponse, status_code=200)
@@ -182,9 +195,9 @@ async def subir_documento(id: int, archivo: UploadFile = File(...), db: Session 
     db.commit()
     db.refresh(doc)
 
-    return _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
+    return _serializar_docs(db, [_cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
         ControlDocumentacionContratacion.id_control_doc_contratacion == id
-    ).first()
+    ).first()])[0]
 
 
 @router.patch("/{id}", response_model=ControlDocContratacionResponse)
@@ -197,12 +210,15 @@ def actualizar_estado(id: int, data: ControlDocContratacionUpdate, db: Session =
 
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(doc, key, value)
+    if doc.estado in ("aceptado", "rechazado"):
+        doc.revisado_por_id_usuario = current_user.id_usuario
+        doc.fecha_revision = date.today()
     db.commit()
     db.refresh(doc)
 
-    return _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
+    return _serializar_docs(db, [_cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
         ControlDocumentacionContratacion.id_control_doc_contratacion == id
-    ).first()
+    ).first()])[0]
 
 
 @router.post("/{id_contratacion}/avanzar-etapa", response_model=list[ControlDocContratacionResponse])
@@ -246,6 +262,6 @@ def avanzar_etapa(id_contratacion: int, db: Session = Depends(get_db), current_u
     db.commit()
     db.refresh(contratacion)
 
-    return _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
+    return _serializar_docs(db, _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
         ControlDocumentacionContratacion.id_contratacion == id_contratacion
-    ).all()
+    ).all())

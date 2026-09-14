@@ -232,3 +232,17 @@ def inferir_tipo_movimiento(dpa_origen, dpa_destino, db: Session) -> str:
         f"DPA destino {dpa_destino.id_detalle_programa_alumno} "
         f"(programa_version {pv_destino.id_programa_version if pv_destino else '?'})"
     )
+
+
+def nombre_usuario(db: Session, id_usuario: int | None) -> str | None:
+    """Resuelve el nombre legible de un usuario para auditoría:
+    directo de `administrativos` si tiene perfil, sino el email."""
+    if not id_usuario:
+        return None
+    from models.usuario import Usuario
+    from models.administrativo import Administrativo
+    adm = db.query(Administrativo).filter(Administrativo.id_usuario == id_usuario).first()
+    if adm:
+        return f"{adm.nombre} {adm.apellido}".strip()
+    usr = db.query(Usuario).filter(Usuario.id_usuario == id_usuario).first()
+    return usr.email if usr else None

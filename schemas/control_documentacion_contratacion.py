@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, model_validator
-from datetime import datetime
+from datetime import datetime, date
 
 
 class ControlDocContratacionCreate(BaseModel):
@@ -20,6 +20,9 @@ class ControlDocContratacionResponse(BaseModel):
     url_documento: str | None = None
     estado: str
     notas: str | None = None
+    revisado_por_id_usuario: int | None = None
+    revisado_por: str | None = None
+    fecha_revision: date | None = None
     requisito_nombre: str = ""
     etapa_nombre: str = ""
     created_at: datetime

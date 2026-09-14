@@ -1,4 +1,5 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database import Base
@@ -25,6 +26,12 @@ class HistorialInscripcion(Base):
     )
     tipo_movimiento = Column(String(20), nullable=False)
     motivo = Column(Text, nullable=True)
+    cambios = Column(JSONB, nullable=True)
+    id_usuario = Column(
+        Integer,
+        ForeignKey("usuarios.id_usuario"),
+        nullable=True,
+    )
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
     origen = relationship(
