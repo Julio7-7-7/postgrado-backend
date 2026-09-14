@@ -19,13 +19,18 @@ from models.usuario import Usuario
 from models.transaccion_pago import TransaccionPago
 from models.modalidad_requisito import ModalidadRequisito
 from models.historial_inscripcion import HistorialInscripcion
+from models.usuario_rol import UsuarioRol
+from models.rol import Rol
+from passlib.context import CryptContext
 from schemas.detalle_programa_alumno import (
     DetalleProgramaAlumnoCreate, DetalleProgramaAlumnoUpdate, DetalleProgramaAlumnoResponse,
-    InscripcionEdicionItem, PaginatedInscripcionesResponse, AlumnoBasico,
+    DetalleProgramaAlumnoHistoricoCreate, InscripcionEdicionItem, PaginatedInscripcionesResponse, AlumnoBasico,
 )
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
 from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 router = APIRouter(
     prefix="/detalle-programa-alumno",
@@ -90,6 +95,11 @@ def _validar_cupo(id_programa_version_edicion, db: Session):
     ).first()
     if not pve:
         raise HTTPException(status_code=404, detail="Edición no encontrada")
+    if pve.es_historico:
+        raise HTTPException(
+            status_code=400,
+            detail="No se puede inscribir en una edición histórica"
+        )
     if pve.estado not in ("programado", "en_curso"):
         raise HTTPException(
             status_code=400,
@@ -389,6 +399,102 @@ def crear(data: DetalleProgramaAlumnoCreate, db: Session = Depends(get_db), curr
     ).first()
 
 
+@router.post("/historico", response_model=DetalleProgramaAlumnoResponse, status_code=201)
+def inscribir_historico(
+    data: DetalleProgramaAlumnoHistoricoCreate,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("carga_historica")),
+):
+    """Carga histórica (backfill): inscribe directamente a un alumno (estado 'inscrito')
+    en una edición histórica, con fecha de inscripción y sin controles de documentación."""
+    pve = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.id_programa_version_edicion == data.id_programa_version_edicion
+    ).first()
+    if not pve:
+        raise HTTPException(status_code=404, detail="Edición no encontrada")
+    if not pve.es_historico:
+        raise HTTPException(
+            status_code=400,
+            detail="La carga de datos solo está habilitada para ediciones históricas",
+        )
+
+    validar_modalidad_programa(data.id_modalidad_academica, data.id_programa_version_edicion, db)
+    validar_carrera_modalidad(data.id_modalidad_academica, data.id_carrera, db)
+
+    ci_norm = data.alumno.ci.strip() if data.alumno.ci else None
+    correo_norm = data.alumno.correo.strip().lower()
+
+    alumno = None
+    if ci_norm:
+        alumno = db.query(Alumno).filter(Alumno.ci == ci_norm).first()
+    if not alumno:
+        alumno = db.query(Alumno).filter(Alumno.correo == correo_norm).first()
+
+    if not alumno:
+        usuario_existente = db.query(Usuario).filter(Usuario.email == correo_norm).first()
+        if usuario_existente:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Ya existe un usuario con el correo {correo_norm} pero no un alumno con ese CI",
+            )
+        password_inicial = ci_norm or (data.alumno.pasaporte or "").lower() or correo_norm
+        usuario = Usuario(
+            email=correo_norm,
+            password_hash=pwd_context.hash(password_inicial),
+            activo=True,
+            must_change_password=True,
+        )
+        db.add(usuario)
+        db.flush()
+        rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
+        if rol_alumno:
+            db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_alumno.id_rol))
+        alumno = Alumno(
+            ci=ci_norm,
+            pasaporte=data.alumno.pasaporte,
+            numero_registro=data.alumno.numero_registro,
+            nombre=data.alumno.nombre,
+            apellido=data.alumno.apellido,
+            fecha_nacimiento=data.alumno.fecha_nacimiento,
+            genero=data.alumno.genero,
+            celular=data.alumno.celular,
+            correo=correo_norm,
+            direccion=data.alumno.direccion,
+            id_usuario=usuario.id_usuario,
+        )
+        db.add(alumno)
+        db.flush()
+
+    existente = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_alumno == alumno.id_alumno,
+        DetalleProgramaAlumno.id_programa_version_edicion == data.id_programa_version_edicion,
+    ).first()
+    if existente:
+        raise HTTPException(
+            status_code=400,
+            detail="El alumno ya está cargado en esta edición",
+        )
+
+    nuevo = DetalleProgramaAlumno(
+        id_programa_version_edicion=data.id_programa_version_edicion,
+        id_alumno=alumno.id_alumno,
+        id_modalidad_academica=data.id_modalidad_academica,
+        id_carrera=data.id_carrera,
+        descuento_aplicado=0.0,
+        estado="inscrito",
+        fecha_inscripcion=data.fecha_inscripcion or date.today(),
+        carga_historica=True,
+    )
+    db.add(nuevo)
+    db.commit()
+    db.refresh(nuevo)
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == nuevo.id_detalle_programa_alumno
+        )
+    ).first()
+
+
 @router.get("/mis-inscripciones", response_model=list[DetalleProgramaAlumnoResponse])
 def mis_inscripciones(db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     if current_user.profile_type != "alumno" or not current_user.id_profile:
@@ -605,6 +711,7 @@ def inscripciones_por_edicion(
             modulo_inicio=reg.modulo_inicio,
             es_incorporacion=reg.es_incorporacion,
             fecha_inscripcion=str(reg.fecha_inscripcion) if reg.fecha_inscripcion else None,
+            carga_historica=bool(reg.carga_historica),
             docs_completados=docs_ok,
             docs_total=len(controles),
         ))

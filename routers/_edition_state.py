@@ -11,6 +11,13 @@ def actualizar_estado_edicion(id_edicion: int, db: Session) -> bool:
     if not edicion:
         return False
 
+    # Ediciones históricas: siempre cerradas, no se vuelven a ofertar.
+    if edicion.es_historico:
+        if edicion.estado != "finalizado":
+            edicion.estado = "finalizado"
+            return True
+        return False
+
     detalles = db.query(DetalleProgramaModulo).filter(
         DetalleProgramaModulo.id_programa_version_edicion == id_edicion
     ).all()

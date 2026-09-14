@@ -109,6 +109,19 @@ def require_permiso(codigo_permiso: str):
     return dependency
 
 
+def require_permiso_o(*codigos: str):
+    """Permite si el usuario tiene cualquiera de los permisos indicados."""
+    def dependency(current_user: UserResponse = Depends(get_current_user)):
+        permisos_usuario = {p.codigo for p in current_user.permisos}
+        if permisos_usuario & set(codigos):
+            return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Permiso denegado: se requiere uno de {codigos}",
+        )
+    return dependency
+
+
 def _obtener_permisos(db: Session, id_rol: int) -> list[PermisoInfo]:
     rows = (
         db.query(Permiso)

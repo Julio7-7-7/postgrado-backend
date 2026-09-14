@@ -109,6 +109,8 @@ def seed():
 
         "backups.ver", "backups.crear", "backups.restaurar", "backups.eliminar",
 
+        "carga_historica",
+
         "roles.gestionar",
         "usuarios.gestionar",
     ]
@@ -199,14 +201,14 @@ def seed():
     }
 
     for nombre, desc in roles_data.items():
-        rol, created = get_or_create(Rol, nombre=nombre, descripcion=desc)
+        rol, created = get_or_create(Rol, defaults={"descripcion": desc}, nombre=nombre)
         print(f"  {'✅' if created else '🔄'} Rol {nombre}")
 
     for codigo in permisos:
         perm, created = get_or_create(
             Permiso,
+            defaults={"descripcion": _descripcion_permiso(codigo)},
             codigo=codigo,
-            descripcion=_descripcion_permiso(codigo),
         )
         if created:
             print(f"  {'✅' if created else '🔄'} Permiso: {codigo}")
@@ -499,42 +501,48 @@ def seed():
         "adm_informatico": {
             "crear_perfil": lambda usr: get_or_create(
                 Administrativo,
+                defaults={
+                    "nombre": "Julio",
+                    "apellido": "Toledo",
+                    "cargo": "Administrador Informático",
+                    "correo": email,
+                    "celular": "70000000",
+                    "id_usuario": usr.id_usuario,
+                },
                 ci="12345678",
-                nombre="Julio",
-                apellido="Toledo",
-                cargo="Administrador Informático",
-                correo=email,
-                celular="70000000",
-                id_usuario=usr.id_usuario,
             )
         },
         "docente": {
             "crear_perfil": lambda usr: get_or_create(
                 Docente,
+                defaults={
+                    "nombre": "Julio",
+                    "apellido": "Toledo",
+                    "genero": "masculino",
+                    "extension": "LP",
+                    "grado": "Lic.",
+                    "titulo": "Ingeniero de Sistemas",
+                    "celular": "70000000",
+                    "correo": email,
+                    "id_usuario": usr.id_usuario,
+                },
                 ci="12345678",
-                nombre="Julio",
-                apellido="Toledo",
-                genero="masculino",
-                extension="LP",
-                grado="Lic.",
-                titulo="Ingeniero de Sistemas",
-                celular="70000000",
-                correo=email,
-                id_usuario=usr.id_usuario,
             )
         },
         "alumno": {
             "crear_perfil": lambda usr: get_or_create(
                 Alumno,
+                defaults={
+                    "nombre": "Julio",
+                    "apellido": "Toledo",
+                    "fecha_nacimiento": date(1995, 5, 15),
+                    "genero": "masculino",
+                    "celular": "70000000",
+                    "correo": email,
+                    "direccion": "Calle Ficticia 123",
+                    "id_usuario": usr.id_usuario,
+                },
                 ci="12345678",
-                nombre="Julio",
-                apellido="Toledo",
-                fecha_nacimiento=date(1995, 5, 15),
-                genero="masculino",
-                celular="70000000",
-                correo=email,
-                direccion="Calle Ficticia 123",
-                id_usuario=usr.id_usuario,
             )
         },
     }
@@ -633,6 +641,7 @@ def _descripcion_permiso(codigo: str) -> str:
         "backups.crear": "Generar backups de la base de datos y archivos",
         "backups.restaurar": "Restaurar un backup (sobreescribe los datos)",
         "backups.eliminar": "Eliminar backups",
+        "carga_historica": "Cargar datos de ediciones históricas (módulos, docentes, alumnos, notas y pagos)",
         "roles.gestionar": "Gestionar roles y permisos",
         "usuarios.gestionar": "Gestionar usuarios del sistema",
     }
