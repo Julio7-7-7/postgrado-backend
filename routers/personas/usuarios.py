@@ -56,14 +56,14 @@ def _usuario_a_response(usuario: Usuario) -> UserAdminResponse:
         extra["fecha_nacimiento"] = usuario.alumno.fecha_nacimiento
         extra["pasaporte"] = usuario.alumno.pasaporte
         extra["direccion"] = usuario.alumno.direccion
-        extra["extension"] = usuario.alumno.extension
+        extra["expedido"] = usuario.alumno.expedido
     if usuario.docente:
-        extra["extension"] = usuario.docente.extension
+        extra["expedido"] = usuario.docente.expedido
         extra["grado"] = usuario.docente.grado
         extra["titulo"] = usuario.docente.titulo
     if usuario.administrativo:
         extra["cargo"] = usuario.administrativo.cargo
-        extra["extension"] = usuario.administrativo.extension
+        extra["expedido"] = usuario.administrativo.expedido
     return UserAdminResponse(
         id_usuario=usuario.id_usuario,
         email=usuario.email,
@@ -339,7 +339,7 @@ def crear_usuario(
                     celular=data.celular,
                     correo=email_norm,
                     numero_registro=data.numero_registro,
-                    extension=data.extension,
+                    expedido=data.expedido,
                     fecha_nacimiento=data.fecha_nacimiento,
                     genero=data.genero,
                     direccion=data.direccion,
@@ -362,7 +362,7 @@ def crear_usuario(
                         celular=data.celular,
                         correo=email_norm,
                         genero=data.genero,
-                        extension=data.extension,
+                        expedido=data.expedido,
                         grado=data.grado,
                         titulo=data.titulo,
                         id_usuario=usuario.id_usuario,
@@ -371,7 +371,7 @@ def crear_usuario(
                 elif rol.nombre not in ("alumno", "docente") and not creo_administrativo:
                     db.add(Administrativo(
                         ci=ci_norm,
-                        extension=data.extension,
+                        expedido=data.expedido,
                         nombre=data.nombre.strip(),
                         apellido=data.apellido.strip(),
                         celular=data.celular,
@@ -439,8 +439,8 @@ def editar_usuario(
                 usuario.alumno.celular = data.celular
             if "numero_registro" in enviados:
                 usuario.alumno.numero_registro = data.numero_registro
-            if "extension" in enviados:
-                usuario.alumno.extension = data.extension
+            if "expedido" in enviados:
+                usuario.alumno.expedido = data.expedido
             if "fecha_nacimiento" in enviados:
                 usuario.alumno.fecha_nacimiento = data.fecha_nacimiento
             if "genero" in enviados:
@@ -461,8 +461,8 @@ def editar_usuario(
                 usuario.docente.celular = data.celular
             if "genero" in enviados:
                 usuario.docente.genero = data.genero
-            if "extension" in enviados:
-                usuario.docente.extension = data.extension
+            if "expedido" in enviados:
+                usuario.docente.expedido = data.expedido
             if "grado" in enviados:
                 usuario.docente.grado = data.grado
             if "titulo" in enviados:
@@ -479,8 +479,8 @@ def editar_usuario(
                 usuario.administrativo.celular = data.celular
             if "cargo" in enviados:
                 usuario.administrativo.cargo = data.cargo
-            if "extension" in enviados:
-                usuario.administrativo.extension = data.extension
+            if "expedido" in enviados:
+                usuario.administrativo.expedido = data.expedido
 
         db.commit()
         db.refresh(usuario)

@@ -726,7 +726,7 @@ def inscripciones_por_edicion(
                 apellido=alumno.apellido,
                 ci=alumno.ci,
                 numero_registro=alumno.numero_registro,
-                extension=alumno.extension,
+                expedido=alumno.expedido,
                 correo=alumno.correo,
                 celular=alumno.celular,
             ) if alumno else AlumnoBasico(id_alumno=0, nombre="N/A", apellido="", ci=None, correo=None),

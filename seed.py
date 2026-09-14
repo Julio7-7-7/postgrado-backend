@@ -519,7 +519,7 @@ def seed():
                     "nombre": "Julio",
                     "apellido": "Toledo",
                     "genero": "masculino",
-                    "extension": "LP",
+                    "expedido": "LP",
                     "grado": "Lic.",
                     "titulo": "Ingeniero de Sistemas",
                     "celular": "70000000",

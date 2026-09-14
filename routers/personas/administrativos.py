@@ -146,7 +146,7 @@ def buscar_personas(
                 id_usuario=u.id_usuario,
                 email=u.email,
                 ci=perfil.ci if perfil else None,
-                extension=getattr(perfil, "extension", None) if perfil else None,
+                expedido=getattr(perfil, "expedido", None) if perfil else None,
                 nombre=perfil.nombre if perfil else None,
                 apellido=perfil.apellido if perfil else None,
                 celular=getattr(perfil, "celular", None) if perfil else None,
@@ -222,7 +222,7 @@ def crear(
         # Perfil de alumno se crea junto con el administrativo (igual que crear usuario)
         db.add(Alumno(
             ci=data.ci,
-            extension=data.extension,
+            expedido=data.expedido,
             nombre=data.nombre,
             apellido=data.apellido,
             celular=data.celular,
@@ -244,7 +244,7 @@ def crear(
         cargo = roles_map[primero].nombre if primero else None
     nuevo = Administrativo(
         ci=data.ci,
-        extension=data.extension,
+        expedido=data.expedido,
         nombre=data.nombre,
         apellido=data.apellido,
         cargo=cargo,
