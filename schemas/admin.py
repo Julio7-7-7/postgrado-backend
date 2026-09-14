@@ -59,7 +59,7 @@ class UserAdminResponse(BaseModel):
     pasaporte: str | None = None
     direccion: str | None = None
     cargo: str | None = None
-    extension: str | None = None
+    expedido: str | None = None
     grado: str | None = None
     titulo: str | None = None
 
@@ -80,7 +80,7 @@ class UserAdminCreate(BaseModel):
     numero_registro: str | None = None
     fecha_nacimiento: date | None = None
     genero: str | None = None
-    extension: str | None = None
+    expedido: str | None = None
     grado: str | None = None
     titulo: str | None = None
 
@@ -98,7 +98,7 @@ class UserAdminUpdate(BaseModel):
     numero_registro: str | None = None
     fecha_nacimiento: date | None = None
     genero: str | None = None
-    extension: str | None = None
+    expedido: str | None = None
     grado: str | None = None
     titulo: str | None = None
 

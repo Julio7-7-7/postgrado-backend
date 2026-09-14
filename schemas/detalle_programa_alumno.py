@@ -88,7 +88,7 @@ class AlumnoBasico(BaseModel):
     apellido: str
     ci: str | None = None
     numero_registro: str | None = None
-    extension: str | None = None
+    expedido: str | None = None
     correo: str | None = None
     celular: str | None = None
 

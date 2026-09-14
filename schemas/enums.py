@@ -7,7 +7,7 @@ class GeneroEnum(str, Enum):
     femenino = "femenino"
 
 
-class ExtensionEnum(str, Enum):
+class ExpedidoEnum(str, Enum):
     lp = "LP"
     cb = "CB"
     sc = "SC"

@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from datetime import datetime, date
 from enum import Enum
-from schemas.enums import GeneroEnum, ExtensionEnum
+from schemas.enums import GeneroEnum, ExpedidoEnum
 
 
 class RolEnum(str, Enum):
@@ -76,7 +76,7 @@ class RegistroRequest(BaseModel):
     nombre: str | None = None
     apellido: str | None = None
     numero_registro: str | None = None
-    extension: ExtensionEnum | None = None
+    expedido: ExpedidoEnum | None = None
     fecha_nacimiento: date | None = None
     genero: GeneroEnum | None = None
     celular: str | None = None
