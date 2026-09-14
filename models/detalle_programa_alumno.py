@@ -22,6 +22,7 @@ class DetalleProgramaAlumno(Base):
     estado = Column(String(20), nullable=False, default="postulante")
     es_incorporacion = Column(Boolean, nullable=False, default=False)
     fecha_inscripcion = Column(Date, nullable=True)
+    carga_historica = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 
