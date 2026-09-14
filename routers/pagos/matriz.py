@@ -104,19 +104,21 @@ def _origenes_transitivos(db: Session, id_destino: int) -> list[int]:
     return orden
 
 
+def _round_entero(x: float) -> int:
+    """Redondeo al entero más cercano (0.5 hacia arriba), para montos en Bs."""
+    return int(math.floor(float(x) + 0.5))
+
+
 def _expecteds_cuotas(precio: float, factor: float, dpm_list: list) -> tuple[dict, float]:
     total_cuotas = max(0.0, float(precio or 0)) * factor
     n = len(dpm_list)
     expecteds: dict[int, float] = {}
     if n == 0:
         return expecteds, 0.0
-    base = math.floor(total_cuotas / n * 100) / 100
-    for i, dpm in enumerate(dpm_list):
-        if i == n - 1:
-            expecteds[dpm.id_detalle_programa_modulo] = round(total_cuotas - base * (n - 1), 2)
-        else:
-            expecteds[dpm.id_detalle_programa_modulo] = base
-    return expecteds, round(sum(expecteds.values()), 2)
+    cuota = _round_entero(total_cuotas / n)
+    for dpm in dpm_list:
+        expecteds[dpm.id_detalle_programa_modulo] = cuota
+    return expecteds, float(cuota * n)
 
 
 def _cargar_movimientos(db: Session, dpa_ids: list[int]) -> list[tuple[Pago, TransaccionPago]]:
@@ -138,7 +140,7 @@ def _estado_financiero(db: Session, detalle, dpm_list: list, precio: float, matr
     dpm_dest_por_id_modulo = {d.id_modulo: d for d in dpm_list}
     dpm_dest_por_orden = {d.orden: d for d in dpm_list}
 
-    beca_activa = True
+    beca_activa = bool(detalle.id_tipo_descuento)
     beca_motivo = None
     beca_tipo = detalle.tipo_descuento.nombre if detalle.tipo_descuento else None
     notas = db.query(Nota).filter(
