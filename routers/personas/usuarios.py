@@ -56,12 +56,14 @@ def _usuario_a_response(usuario: Usuario) -> UserAdminResponse:
         extra["fecha_nacimiento"] = usuario.alumno.fecha_nacimiento
         extra["pasaporte"] = usuario.alumno.pasaporte
         extra["direccion"] = usuario.alumno.direccion
+        extra["extension"] = usuario.alumno.extension
     if usuario.docente:
         extra["extension"] = usuario.docente.extension
         extra["grado"] = usuario.docente.grado
         extra["titulo"] = usuario.docente.titulo
     if usuario.administrativo:
         extra["cargo"] = usuario.administrativo.cargo
+        extra["extension"] = usuario.administrativo.extension
     return UserAdminResponse(
         id_usuario=usuario.id_usuario,
         email=usuario.email,
@@ -337,6 +339,7 @@ def crear_usuario(
                     celular=data.celular,
                     correo=email_norm,
                     numero_registro=data.numero_registro,
+                    extension=data.extension,
                     fecha_nacimiento=data.fecha_nacimiento,
                     genero=data.genero,
                     direccion=data.direccion,
@@ -368,6 +371,7 @@ def crear_usuario(
                 elif rol.nombre not in ("alumno", "docente") and not creo_administrativo:
                     db.add(Administrativo(
                         ci=ci_norm,
+                        extension=data.extension,
                         nombre=data.nombre.strip(),
                         apellido=data.apellido.strip(),
                         celular=data.celular,
@@ -435,6 +439,8 @@ def editar_usuario(
                 usuario.alumno.celular = data.celular
             if "numero_registro" in enviados:
                 usuario.alumno.numero_registro = data.numero_registro
+            if "extension" in enviados:
+                usuario.alumno.extension = data.extension
             if "fecha_nacimiento" in enviados:
                 usuario.alumno.fecha_nacimiento = data.fecha_nacimiento
             if "genero" in enviados:
@@ -473,6 +479,8 @@ def editar_usuario(
                 usuario.administrativo.celular = data.celular
             if "cargo" in enviados:
                 usuario.administrativo.cargo = data.cargo
+            if "extension" in enviados:
+                usuario.administrativo.extension = data.extension
 
         db.commit()
         db.refresh(usuario)

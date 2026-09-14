@@ -2,6 +2,7 @@ import re
 from pydantic import BaseModel, ConfigDict, field_validator
 from datetime import datetime
 from enum import Enum
+from schemas.enums import ExtensionEnum
 
 EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 
@@ -11,6 +12,7 @@ class EstadoAdministrativoEnum(str, Enum):
 
 class AdministrativoBase(BaseModel):
     ci: str
+    extension: ExtensionEnum | None = None
     nombre: str
     apellido: str
     cargo: str | None = None
@@ -60,6 +62,7 @@ class AdministrativoBuscarResponse(BaseModel):
     id_usuario: int
     email: str
     ci: str | None = None
+    extension: str | None = None
     nombre: str | None = None
     apellido: str | None = None
     celular: str | None = None
@@ -69,6 +72,7 @@ class AdministrativoBuscarResponse(BaseModel):
 
 class AdministrativoUpdate(BaseModel):
     ci: str | None = None
+    extension: ExtensionEnum | None = None
     nombre: str | None = None
     apellido: str | None = None
     cargo: str | None = None

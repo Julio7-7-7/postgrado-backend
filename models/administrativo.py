@@ -8,6 +8,7 @@ class Administrativo(Base):
 
     id_administrativo = Column(Integer, primary_key=True, index=True, autoincrement=True)
     ci = Column(String(20), unique=True, nullable=False)
+    extension = Column(String(5), nullable=True)
     nombre = Column(String(100), nullable=False)
     apellido = Column(String(100), nullable=False)
     cargo = Column(String(50), nullable=True)
