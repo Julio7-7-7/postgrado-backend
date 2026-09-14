@@ -6,12 +6,13 @@ from sqlalchemy.orm import Session
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.detalle_programa_alumno import DetalleProgramaAlumno
+from models.programa_version_edicion import ProgramaVersionEdicion
 from models.orden_pago import OrdenPago
 from models.transaccion_pago import TransaccionPago
 from routers.pagos.matriz import _cargar_movimientos, _serializar_pago
 from routers._utils import nombre_usuario
 from schemas.auth import UserResponse
-from schemas.transaccion_pago import TransaccionPagoBaja, TransaccionPagoResponse
+from schemas.transaccion_pago import TransaccionPagoBaja, TransaccionPagoResponse, TransaccionPagoHistoricoCreate
 
 router = APIRouter(
     prefix="/pagos",
@@ -35,6 +36,7 @@ def _serializar_transaccion(t: TransaccionPago, db: Session | None = None) -> di
         "anulado_por_id_usuario": t.anulado_por_id_usuario,
         "anulado_fecha": t.anulado_fecha.isoformat() if t.anulado_fecha else None,
         "creado_por_id_usuario": t.creado_por_id_usuario,
+        "creado_por": nombre_usuario(db, t.creado_por_id_usuario) if db else None,
         "cobrado_por_id_usuario": t.cobrado_por_id_usuario,
         "cobrado_por": nombre_usuario(db, t.cobrado_por_id_usuario) if db else None,
         "created_at": t.created_at.isoformat() if t.created_at else None,
@@ -71,6 +73,46 @@ def mis_pagos(
         "transacciones": [_serializar_transaccion(t, db) for t in lista],
         "total_pagado": total_pagado,
     }
+
+
+@router.post("/historico/{id_dpa}", response_model=TransaccionPagoResponse, status_code=201)
+def pago_historico(
+    id_dpa: int,
+    data: TransaccionPagoHistoricoCreate,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("carga_historica")),
+):
+    """Registra un pago histórico (backfill): transacción directa `confirmado`,
+    sin orden de pago ni boleta, con fecha custom. Solo para inscripciones cargadas
+    (carga_historica) en ediciones históricas."""
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id_dpa
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+
+    edicion = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.id_programa_version_edicion == detalle.id_programa_version_edicion
+    ).first()
+    if not edicion or not edicion.es_historico or not detalle.carga_historica:
+        raise HTTPException(
+            status_code=400,
+            detail="Los pagos históricos solo aplican a inscripciones de ediciones históricas",
+        )
+
+    tx = TransaccionPago(
+        id_detalle_programa_alumno=id_dpa,
+        id_orden_pago=None,
+        monto_total=data.monto_total,
+        fecha_pago=data.fecha_pago,
+        estado="confirmado",
+        creado_por_id_usuario=current_user.id_usuario,
+        cobrado_por_id_usuario=current_user.id_usuario,
+    )
+    db.add(tx)
+    db.commit()
+    db.refresh(tx)
+    return _serializar_transaccion(tx, db)
 
 
 @router.patch("/transacciones/{id}/anular", response_model=TransaccionPagoResponse)
