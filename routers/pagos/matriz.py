@@ -39,8 +39,10 @@ def _contexto(db: Session, detalle: DetalleProgramaAlumno) -> dict:
         ProgramaVersionEdicion.id_programa_version_edicion == detalle.id_programa_version_edicion
     ).first()
     programa = None
+    tipo_programa = None
     if edicion and edicion.programa_version and edicion.programa_version.programa:
         programa = edicion.programa_version.programa.nombre_programa
+        tipo_programa = edicion.programa_version.programa.tipo_programa.nombre
     return {
         "alumno": {
             "id_alumno": detalle.id_alumno,
@@ -51,6 +53,7 @@ def _contexto(db: Session, detalle: DetalleProgramaAlumno) -> dict:
         },
         "edicion": {
             "programa": programa,
+            "tipo_programa": tipo_programa,
             "edicion": edicion.edicion if edicion else None,
             "anio": edicion.anio if edicion else None,
             "semestre": edicion.semestre if edicion else None,

@@ -29,6 +29,18 @@ def crear(data: ProgramaVersionCreate, db: Session = Depends(get_db), current_us
     if not programa:
         raise HTTPException(status_code=404, detail="El programa especificado no existe")
 
+    codigo_version = (data.codigo_version or "").strip()
+    if not codigo_version:
+        raise HTTPException(status_code=400, detail="El código de versión es obligatorio")
+    data = data.model_copy(update={"codigo_version": codigo_version})
+
+    duplicado = db.query(ProgramaVersion).filter(
+        ProgramaVersion.id_programa == data.id_programa,
+        func.lower(func.trim(ProgramaVersion.codigo_version)) == codigo_version.lower(),
+    ).first()
+    if duplicado:
+        raise HTTPException(status_code=400, detail="Ya existe una versión con ese código para este programa")
+
     ultima = db.query(ProgramaVersion).filter(
         ProgramaVersion.id_programa == data.id_programa
     ).count()

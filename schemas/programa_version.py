@@ -4,6 +4,7 @@ from schemas.programa import ProgramaResponse
 
 class ProgramaVersionBase(BaseModel):
     id_programa: int
+    codigo_version: str | None = None
     descripcion: str | None = None
     foto: str | None = None
     vigente: bool = True
@@ -12,6 +13,7 @@ class ProgramaVersionCreate(ProgramaVersionBase):
     pass
 
 class ProgramaVersionUpdate(BaseModel):
+    codigo_version: str | None = None
     descripcion: str | None = None
     foto: str | None = None
     vigente: bool | None = None
@@ -19,6 +21,7 @@ class ProgramaVersionUpdate(BaseModel):
 class ProgramaVersionResponse(ProgramaVersionBase):
     id_programa_version: int
     version: int
+    codigo_compuesto: str | None = None
     programa: ProgramaResponse
     ediciones_count: int = 0
     created_at: datetime
