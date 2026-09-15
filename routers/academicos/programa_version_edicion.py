@@ -393,6 +393,7 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
             "estado": detalle.estado,
             "fecha_inscripcion": str(detalle.fecha_inscripcion) if detalle.fecha_inscripcion else None,
             "descuento_aplicado": float(detalle.descuento_aplicado) if detalle.descuento_aplicado else 0,
+            "numero_formulario_descuento": detalle.numero_formulario_descuento,
             "modulo_inicio": detalle.modulo_inicio,
             "alumno": {
                 "id_alumno": alumno.id_alumno if alumno else None,

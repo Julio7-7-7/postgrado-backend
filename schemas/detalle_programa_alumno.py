@@ -119,3 +119,15 @@ class PaginatedInscripcionesResponse(BaseModel):
     page: int
     per_page: int
     pages: int
+
+
+class FormularioDescuentoUpdate(BaseModel):
+    numero_formulario_descuento: str | None = None
+
+    @field_validator("numero_formulario_descuento")
+    @classmethod
+    def _normalizar(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        normalizado = v.strip()
+        return normalizado or None

@@ -25,6 +25,7 @@ from passlib.context import CryptContext
 from schemas.detalle_programa_alumno import (
     DetalleProgramaAlumnoCreate, DetalleProgramaAlumnoUpdate, DetalleProgramaAlumnoResponse,
     DetalleProgramaAlumnoHistoricoCreate, InscripcionEdicionItem, PaginatedInscripcionesResponse, AlumnoBasico,
+    FormularioDescuentoUpdate,
 )
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
@@ -912,6 +913,37 @@ def editar(id: int, data: DetalleProgramaAlumnoUpdate, db: Session = Depends(get
         )
 
     _registrar_modificacion(db, detalle.id_detalle_programa_alumno, cambios, motivo, current_user.id_usuario)
+    db.commit()
+    db.refresh(detalle)
+
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == id
+        )
+    ).first()
+
+
+@router.patch("/{id}/formulario-descuento", response_model=DetalleProgramaAlumnoResponse)
+def guardar_formulario_descuento(
+    id: int,
+    data: FormularioDescuentoUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("documentos.aprobar")),
+):
+    """Guarda el N° de Formulario de Descuento desde el control de documentación.
+
+    Aplica a TODA inscripción (tenga o no descuento); el campo es opcional por
+    lo que `None`/vacío lo limpia. No genera historial de modificación: es un
+    dato de control documental, no una corrección de la inscripción (si el
+    admin se equivoca, la corrección con respaldo se hace por el PATCH normal).
+    """
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="No encontrado")
+
+    detalle.numero_formulario_descuento = data.numero_formulario_descuento
     db.commit()
     db.refresh(detalle)
 
