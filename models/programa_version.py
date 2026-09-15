@@ -12,6 +12,7 @@ class ProgramaVersion(Base):
 
     id_programa_version = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_programa = Column(Integer, ForeignKey("programas.id_programa"), nullable=False)
+    codigo_version = Column(String(20), nullable=True)
     version = Column(Integer, nullable=False)
     descripcion = Column(String(500), nullable=True)
     foto = Column(String(500), nullable=True)
@@ -22,3 +23,12 @@ class ProgramaVersion(Base):
     programa = relationship("Programa", back_populates="versiones")
     modulos = relationship("Modulo", back_populates="programa_version")
     ediciones = relationship("ProgramaVersionEdicion", back_populates="programa_version")
+
+    @property
+    def codigo_compuesto(self) -> str | None:
+        if not self.codigo_version:
+            return None
+        codigo_programa = getattr(self.programa, "codigo", None) if self.programa else None
+        if not codigo_programa:
+            return None
+        return f"{codigo_programa}-{self.codigo_version}"
