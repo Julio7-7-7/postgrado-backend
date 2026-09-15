@@ -15,9 +15,14 @@ router = APIRouter(
 
 @router.post("/", response_model=ProgramaResponse, status_code=201)
 def crear(data: ProgramaCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.crear"))):
-    existente = db.query(Programa).filter(Programa.nombre_programa == data.nombre_programa).first()
+    codigo = (data.codigo or "").strip()
+    if not codigo:
+        raise HTTPException(status_code=400, detail="El código es obligatorio")
+    data = data.model_copy(update={"codigo": codigo})
+
+    existente = db.query(Programa).filter(Programa.codigo == codigo).first()
     if existente:
-        raise HTTPException(status_code=400, detail="Ya existe un programa con ese nombre")
+        raise HTTPException(status_code=400, detail="Ya existe un programa con ese código")
 
     foto_ruta = guardar_foto_base64(data.foto, "programas") if data.foto else None
     nuevo = Programa(**data.model_dump(exclude={"foto"}), foto=foto_ruta)
@@ -44,6 +49,15 @@ def editar(id: int, data: ProgramaUpdate, db: Session = Depends(get_db), current
         raise HTTPException(status_code=404, detail="No encontrado")
 
     update_data = data.model_dump(exclude_unset=True)
+
+    if "codigo" in update_data and update_data["codigo"]:
+        update_data["codigo"] = update_data["codigo"].strip()
+        existente = db.query(Programa).filter(
+            Programa.codigo == update_data["codigo"],
+            Programa.id_programa != id,
+        ).first()
+        if existente:
+            raise HTTPException(status_code=400, detail="Ya existe un programa con ese código")
 
     if "foto" in update_data:
         foto_value = update_data.pop("foto")

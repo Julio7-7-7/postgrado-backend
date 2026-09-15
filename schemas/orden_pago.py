@@ -40,6 +40,7 @@ class OrdenPagoAlumno(BaseModel):
 
 class OrdenPagoEdicion(BaseModel):
     programa: str | None
+    tipo_programa: str | None
     edicion: int | None
     anio: int | None
     semestre: int | None
