@@ -7,6 +7,7 @@ class AlumnoInfo(BaseModel):
     ci: str | None = None
     pasaporte: str | None = None
     numero_registro: str | None = None
+    expedido: str | None = None
     nombre: str
     apellido: str
     correo: str
@@ -26,7 +27,7 @@ class DocenteInfo(BaseModel):
     correo: str
     genero: str | None = None
     celular: str | None = None
-    extension: str | None = None
+    expedido: str | None = None
     grado: str | None = None
     titulo: str | None = None
     estado: str
@@ -37,6 +38,7 @@ class DocenteInfo(BaseModel):
 class AdministrativoInfo(BaseModel):
     id_administrativo: int
     ci: str
+    expedido: str | None = None
     nombre: str
     apellido: str
     correo: str | None = None

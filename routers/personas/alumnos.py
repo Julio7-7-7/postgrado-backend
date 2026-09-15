@@ -76,6 +76,7 @@ def crear_con_usuario(
         apellido=data.apellido.strip(),
         celular=data.celular,
         correo=email_norm,
+        expedido=data.expedido,
         fecha_nacimiento=data.fecha_nacimiento,
         genero=data.genero,
         direccion=data.direccion,

@@ -25,6 +25,7 @@ from passlib.context import CryptContext
 from schemas.detalle_programa_alumno import (
     DetalleProgramaAlumnoCreate, DetalleProgramaAlumnoUpdate, DetalleProgramaAlumnoResponse,
     DetalleProgramaAlumnoHistoricoCreate, InscripcionEdicionItem, PaginatedInscripcionesResponse, AlumnoBasico,
+    FormularioDescuentoUpdate,
 )
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
@@ -253,6 +254,8 @@ def _campo_valores_legibles(detalle, db: Session) -> dict:
         "Beca / descuento": f"{beca.nombre} ({float(beca.porcentaje):g}%)" if beca else "Sin beca",
         "Descuento aplicado": f"{float(detalle.descuento_aplicado or 0):g}%",
         "Módulo de inicio": detalle.modulo_inicio if detalle.modulo_inicio else 1,
+        "N° título de provisión nacional": detalle.numero_titulo_provision or "—",
+        "N° formulario de descuento": detalle.numero_formulario_descuento or "—",
         "Estado": estado.capitalize(),
     }
 
@@ -378,12 +381,28 @@ def crear(data: DetalleProgramaAlumnoCreate, db: Session = Depends(get_db), curr
         td = _validar_descuento(data.id_tipo_descuento, data.id_modalidad_academica, data.id_alumno, db)
         descuento_aplicado = td.porcentaje
 
-    nuevo = DetalleProgramaAlumno(**data.model_dump())
+    payload = data.model_dump()
+    numero_registro_nuevo = payload.pop("numero_registro", None)
+
+    nombre_modalidad = (modalidad.nombre_modalidad or "").strip().lower()
+    if nombre_modalidad == "educación continua":
+        if not (numero_registro_nuevo or "").strip():
+            raise HTTPException(status_code=400, detail="El número de registro es obligatorio para Educación Continua")
+    elif nombre_modalidad == "profesionales":
+        if not payload.get("numero_titulo_provision"):
+            raise HTTPException(status_code=400, detail="El número de título de provisión nacional es obligatorio para profesionales")
+
+    nuevo = DetalleProgramaAlumno(**payload)
     nuevo.descuento_aplicado = descuento_aplicado
     nuevo.estado = "postulante"
     nuevo.fecha_inscripcion = date.today()
     db.add(nuevo)
     db.flush()
+
+    if numero_registro_nuevo:
+        alumno_perfil = db.query(Alumno).filter(Alumno.id_alumno == data.id_alumno).first()
+        if alumno_perfil:
+            alumno_perfil.numero_registro = numero_registro_nuevo.strip() or None
 
     generar_control_documentacion(nuevo.id_detalle_programa_alumno, data.id_modalidad_academica, db)
 
@@ -561,6 +580,14 @@ def auto_inscribir(data: AutoInscribirRequest, db: Session = Depends(get_db), cu
         if alumno_act:
             alumno_act.numero_registro = data.numero_registro or None
 
+    nombre_modalidad = (modalidad.nombre_modalidad or "").strip().lower()
+    if nombre_modalidad == "educación continua":
+        if not (data.numero_registro or "").strip():
+            raise HTTPException(status_code=400, detail="El número de registro es obligatorio para Educación Continua")
+    elif nombre_modalidad == "profesionales":
+        if not (data.numero_titulo_provision or "").strip():
+            raise HTTPException(status_code=400, detail="El número de título de provisión nacional es obligatorio para profesionales")
+
     descuento_aplicado = 0.0
     if data.id_tipo_descuento:
         td = _validar_descuento(data.id_tipo_descuento, data.id_modalidad_academica, current_user.id_profile, db)
@@ -585,6 +612,8 @@ def auto_inscribir(data: AutoInscribirRequest, db: Session = Depends(get_db), cu
         modulo_inicio=mod_orden,
         estado="postulante",
         es_incorporacion=es_incorporacion,
+        numero_titulo_provision=(data.numero_titulo_provision or "").strip() or None,
+        numero_formulario_descuento=(data.numero_formulario_descuento or "").strip() or None,
         fecha_inscripcion=date.today(),
     )
     db.add(nuevo)
@@ -698,6 +727,7 @@ def inscripciones_por_edicion(
                 apellido=alumno.apellido,
                 ci=alumno.ci,
                 numero_registro=alumno.numero_registro,
+                expedido=alumno.expedido,
                 correo=alumno.correo,
                 celular=alumno.celular,
             ) if alumno else AlumnoBasico(id_alumno=0, nombre="N/A", apellido="", ci=None, correo=None),
@@ -710,6 +740,8 @@ def inscripciones_por_edicion(
             id_modulo_inicio=reg.id_modulo_inicio,
             modulo_inicio=reg.modulo_inicio,
             es_incorporacion=reg.es_incorporacion,
+            numero_titulo_provision=reg.numero_titulo_provision,
+            numero_formulario_descuento=reg.numero_formulario_descuento,
             fecha_inscripcion=str(reg.fecha_inscripcion) if reg.fecha_inscripcion else None,
             carga_historica=bool(reg.carga_historica),
             docs_completados=docs_ok,
@@ -881,6 +913,37 @@ def editar(id: int, data: DetalleProgramaAlumnoUpdate, db: Session = Depends(get
         )
 
     _registrar_modificacion(db, detalle.id_detalle_programa_alumno, cambios, motivo, current_user.id_usuario)
+    db.commit()
+    db.refresh(detalle)
+
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == id
+        )
+    ).first()
+
+
+@router.patch("/{id}/formulario-descuento", response_model=DetalleProgramaAlumnoResponse)
+def guardar_formulario_descuento(
+    id: int,
+    data: FormularioDescuentoUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("documentos.aprobar")),
+):
+    """Guarda el N° de Formulario de Descuento desde el control de documentación.
+
+    Aplica a TODA inscripción (tenga o no descuento); el campo es opcional por
+    lo que `None`/vacío lo limpia. No genera historial de modificación: es un
+    dato de control documental, no una corrección de la inscripción (si el
+    admin se equivoca, la corrección con respaldo se hace por el PATCH normal).
+    """
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="No encontrado")
+
+    detalle.numero_formulario_descuento = data.numero_formulario_descuento
     db.commit()
     db.refresh(detalle)
 
