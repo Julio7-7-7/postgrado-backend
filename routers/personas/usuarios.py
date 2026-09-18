@@ -268,9 +268,6 @@ def asignar_credenciales(
     if not email_norm or "@" not in email_norm:
         raise HTTPException(status_code=400, detail="La persona no tiene correo; indicá uno para la cuenta")
 
-    if db.query(Usuario).filter(Usuario.email == email_norm).first():
-        raise HTTPException(status_code=400, detail="Ya existe una cuenta con ese correo")
-
     password_seed = persona.ci or getattr(persona, "pasaporte", None)
     if not password_seed:
         raise HTTPException(status_code=400, detail="La persona no tiene CI ni pasaporte para fijar la contraseña inicial")
@@ -284,6 +281,12 @@ def asignar_credenciales(
     if data.tipo == "administrativo" and not data.roles:
         raise HTTPException(status_code=400, detail="Seleccioná al menos un rol administrativo")
 
+    # Persona ya tenía otro perfil con cuenta propia (p. ej. era docente y ahora se
+    # registra como alumno): el informático "reaprueba" reutilizando esa misma cuenta
+    # en vez de crear una nueva con el mismo correo — reinicia la contraseña a la CI/
+    # pasaporte actual y agrega los roles nuevos, sin tocar los que ya tenía.
+    usuario_existente = db.query(Usuario).filter(Usuario.email == email_norm).first()
+
     try:
         roles_map = {}
         if roles_ids:
@@ -294,17 +297,30 @@ def asignar_credenciales(
                     db.rollback()
                     raise HTTPException(status_code=400, detail=f"Rol {id_rol} no encontrado")
 
-        usuario = Usuario(
-            email=email_norm,
-            password_hash=pwd_context.hash(password_seed),
-            activo=True,
-            must_change_password=True,
-        )
-        db.add(usuario)
-        db.flush()
+        if usuario_existente:
+            usuario = usuario_existente
+            usuario.password_hash = pwd_context.hash(password_seed)
+            usuario.must_change_password = True
+            usuario.activo = True
 
-        for id_rol in roles_ids:
-            db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=id_rol, rol_activo=True))
+            roles_actuales = {
+                ur.id_rol for ur in db.query(UsuarioRol).filter(UsuarioRol.id_usuario == usuario.id_usuario).all()
+            }
+            for id_rol in roles_ids:
+                if id_rol not in roles_actuales:
+                    db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=id_rol, rol_activo=True))
+        else:
+            usuario = Usuario(
+                email=email_norm,
+                password_hash=pwd_context.hash(password_seed),
+                activo=True,
+                must_change_password=True,
+            )
+            db.add(usuario)
+            db.flush()
+
+            for id_rol in roles_ids:
+                db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=id_rol, rol_activo=True))
 
         persona.id_usuario = usuario.id_usuario
 
@@ -318,6 +334,7 @@ def asignar_credenciales(
 
     resp = _usuario_a_response(usuario)
     resp.password_inicial = password_seed
+    resp.cuenta_reutilizada = usuario_existente is not None
     return resp
 
 

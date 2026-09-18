@@ -3,9 +3,6 @@ from sqlalchemy.orm import Session
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.alumno import Alumno
-from models.usuario import Usuario
-from models.usuario_rol import UsuarioRol
-from models.rol import Rol
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.programa_version_edicion import ProgramaVersionEdicion
 from schemas.alumno import AlumnoCreate, AlumnoUpdate, AlumnoResponse
@@ -32,23 +29,10 @@ def crear(data: AlumnoCreate, db: Session = Depends(get_db), current_user: UserR
     db.add(nuevo)
     db.flush()
 
-    # Caso C: si la persona ya tiene una cuenta (p. ej. docente con usuario), el perfil
-    # Alumno se vincula a esa misma cuenta y se agrega el rol alumno automáticamente.
-    usuario_existente = db.query(Usuario).filter(Usuario.email == nuevo.correo).first()
-    if usuario_existente:
-        nuevo.id_usuario = usuario_existente.id_usuario
-        rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
-        if rol_alumno:
-            ya_tiene_rol = db.query(UsuarioRol).filter(
-                UsuarioRol.id_usuario == usuario_existente.id_usuario,
-                UsuarioRol.id_rol == rol_alumno.id_rol,
-            ).first()
-            if not ya_tiene_rol:
-                db.add(UsuarioRol(
-                    id_usuario=usuario_existente.id_usuario,
-                    id_rol=rol_alumno.id_rol,
-                    rol_activo=True,
-                ))
+    # Aunque la persona ya tenga cuenta por otro perfil (docente/administrativo), NO se
+    # vincula ni se le agrega el rol automáticamente: queda "sin cuenta" desde este
+    # perfil hasta que el informático lo reapruebe en `POST /usuarios/asignar-credenciales`
+    # (eso reutiliza la cuenta existente y reinicia la contraseña — ver ese endpoint).
 
     db.commit()
     db.refresh(nuevo)
