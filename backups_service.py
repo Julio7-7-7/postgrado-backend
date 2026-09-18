@@ -47,6 +47,8 @@ def dump_sql_bytes() -> bytes:
         "-U", cfg["user"],
         "-d", cfg["dbname"],
         "--no-owner",
+        "--clean",
+        "--if-exists",
     ]
     result = subprocess.run(cmd, capture_output=True, env=env)
     if result.returncode != 0:
@@ -158,6 +160,7 @@ def restaurar_backup(contenido: bytes, user_id: int | None) -> tuple[bool, str, 
                     "-d", cfg["dbname"],
                     "--single-transaction",
                     "-v", "ON_ERROR_STOP=1",
+                    "-c", "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
                     "-f", str(dump_path),
                 ]
                 result = subprocess.run(cmd, capture_output=True, env=env)
