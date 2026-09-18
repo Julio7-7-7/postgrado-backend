@@ -32,6 +32,8 @@ from schemas.solicitud import (
     ModuloCoincidencia,
     DestinoRecomendado,
     DestinosRecomendadosResponse,
+    CandidatoMigracion,
+    CandidatoReincorporacion,
 )
 from schemas.auth import UserResponse
 from routers._utils import guardar_documento_base64, inferir_tipo_movimiento, resolver_modulo_inicio, nombre_usuario
@@ -394,6 +396,10 @@ def crear_admin(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
 ):
+    """Réplica, iniciada por el admin en nombre del alumno, de lo que ya hace
+    /solicitud/solicitar (self-service). Usa la misma _determinar_tipo() para
+    clasificar el trámite como incorporación/migración/reincorporación —
+    nunca se auto-aprueba: siempre queda pendiente para el Director."""
     from routers.inscripciones.detalle_alumno import (
         validar_modalidad_programa,
         _validar_no_inscripcion_programa,
@@ -402,6 +408,148 @@ def crear_admin(
         generar_control_documentacion,
         generar_control_descuento,
     )
+
+    alumno = db.query(Alumno).filter(Alumno.id_alumno == data.id_alumno).first()
+    if not alumno:
+        raise HTTPException(status_code=404, detail="Alumno no encontrado")
+
+    if "numero_registro" in data.model_dump(exclude_unset=True):
+        alumno.numero_registro = data.numero_registro or None
+
+    tipo_codigo, id_origen = _determinar_tipo(data.id_alumno, data.id_programa_version_edicion, db)
+
+    if tipo_codigo == "migracion":
+        pendiente = db.query(Solicitud).join(TipoSolicitud).filter(
+            Solicitud.id_alumno == data.id_alumno,
+            TipoSolicitud.codigo == "migracion",
+            Solicitud.estado == "pendiente",
+        ).first()
+        if pendiente:
+            raise HTTPException(status_code=400, detail="El alumno ya tiene una solicitud de migración pendiente")
+
+        dpa_activo = db.query(DetalleProgramaAlumno).join(
+            ProgramaVersionEdicion,
+        ).filter(
+            DetalleProgramaAlumno.id_alumno == data.id_alumno,
+            DetalleProgramaAlumno.estado.in_({"postulante", "observado", "inscrito"}),
+        ).first()
+        if dpa_activo:
+            raise HTTPException(
+                status_code=400,
+                detail="El alumno tiene una inscripción activa en otra edición. Retiralo o esperá a que termine."
+            )
+
+        tipo = db.query(TipoSolicitud).filter(TipoSolicitud.codigo == "migracion").first()
+        if not tipo:
+            raise HTTPException(status_code=400, detail="Tipo de solicitud 'migracion' no encontrado en el sistema")
+
+        solicitud = Solicitud(
+            id_tipo_solicitud=tipo.id_tipo_solicitud,
+            id_alumno=data.id_alumno,
+            id_detalle_origen=id_origen,
+            estado="pendiente",
+            motivo=data.motivo or "Migración iniciada desde administración",
+        )
+        db.add(solicitud)
+        db.flush()
+        _crear_documentos(solicitud.id_solicitud, tipo.id_tipo_solicitud, "", db)
+        db.commit()
+        db.refresh(solicitud)
+
+        return SolicitudConDetalle(
+            tipo_creacion="solicitud",
+            id_solicitud=solicitud.id_solicitud,
+            id_tipo_solicitud=solicitud.id_tipo_solicitud,
+            tipo_codigo="migracion",
+            id_alumno=solicitud.id_alumno,
+            id_detalle_origen=solicitud.id_detalle_origen,
+            estado=solicitud.estado,
+            motivo=solicitud.motivo,
+            motivo_rechazo=solicitud.motivo_rechazo,
+            created_at=solicitud.created_at,
+            updated_at=solicitud.updated_at,
+            documentos=_build_docs_response(solicitud.documentos, db),
+            incorporacion=None,
+            migracion=None,
+            alumno_nombre=alumno.nombre,
+            alumno_apellido=alumno.apellido,
+            alumno_ci=alumno.ci,
+        )
+
+    if tipo_codigo == "reincorporacion":
+        if not id_origen:
+            raise HTTPException(status_code=400, detail="No se encontró inscripción para reincorporar")
+
+        dpa = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == id_origen,
+            DetalleProgramaAlumno.id_alumno == data.id_alumno,
+            DetalleProgramaAlumno.estado == "retirado",
+        ).first()
+        if not dpa:
+            raise HTTPException(status_code=400, detail="La inscripción no está en estado retirado")
+
+        pve_origen = db.query(ProgramaVersionEdicion).filter(
+            ProgramaVersionEdicion.id_programa_version_edicion == dpa.id_programa_version_edicion
+        ).first()
+        if not pve_origen or pve_origen.estado not in ("en_curso", "reprogramado"):
+            raise HTTPException(
+                status_code=400,
+                detail="La edición ya no está activa. Corresponde una migración en su lugar."
+            )
+
+        pendiente = db.query(Solicitud).join(TipoSolicitud).filter(
+            Solicitud.id_detalle_origen == id_origen,
+            TipoSolicitud.codigo == "reincorporacion",
+            Solicitud.estado == "pendiente",
+        ).first()
+        if pendiente:
+            raise HTTPException(
+                status_code=400,
+                detail="Ya existe una solicitud de reincorporación pendiente para esta inscripción"
+            )
+
+        tipo = db.query(TipoSolicitud).filter(TipoSolicitud.codigo == "reincorporacion").first()
+        if not tipo:
+            raise HTTPException(status_code=400, detail="Tipo de solicitud 'reincorporacion' no encontrado en el sistema")
+
+        solicitud = Solicitud(
+            id_tipo_solicitud=tipo.id_tipo_solicitud,
+            id_alumno=data.id_alumno,
+            id_detalle_origen=id_origen,
+            estado="pendiente",
+            motivo=data.motivo or "Reincorporación iniciada desde administración",
+        )
+        db.add(solicitud)
+        db.flush()
+        _crear_documentos(solicitud.id_solicitud, tipo.id_tipo_solicitud, "", db)
+        db.commit()
+        db.refresh(solicitud)
+
+        return SolicitudConDetalle(
+            tipo_creacion="solicitud",
+            id_solicitud=solicitud.id_solicitud,
+            id_tipo_solicitud=solicitud.id_tipo_solicitud,
+            tipo_codigo="reincorporacion",
+            id_alumno=solicitud.id_alumno,
+            id_detalle_origen=solicitud.id_detalle_origen,
+            estado=solicitud.estado,
+            motivo=solicitud.motivo,
+            motivo_rechazo=solicitud.motivo_rechazo,
+            created_at=solicitud.created_at,
+            updated_at=solicitud.updated_at,
+            documentos=_build_docs_response(solicitud.documentos, db),
+            incorporacion=None,
+            migracion=None,
+            alumno_nombre=alumno.nombre,
+            alumno_apellido=alumno.apellido,
+            alumno_ci=alumno.ci,
+        )
+
+    # tipo_codigo == "incorporacion"
+    if not data.id_programa_version_edicion:
+        raise HTTPException(status_code=400, detail="Se requiere una edición para una incorporación")
+    if not data.id_modalidad_academica:
+        raise HTTPException(status_code=400, detail="Se requiere modalidad académica")
 
     pve = db.query(ProgramaVersionEdicion).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == data.id_programa_version_edicion
@@ -413,13 +561,6 @@ def crear_admin(
             status_code=400,
             detail="La inscripción desde admin solo está disponible para ediciones programadas o en curso"
         )
-
-    alumno = db.query(Alumno).filter(Alumno.id_alumno == data.id_alumno).first()
-    if not alumno:
-        raise HTTPException(status_code=404, detail="Alumno no encontrado")
-
-    if "numero_registro" in data.model_dump(exclude_unset=True):
-        alumno.numero_registro = data.numero_registro or None
 
     validar_modalidad_programa(data.id_modalidad_academica, data.id_programa_version_edicion, db)
     validar_carrera_modalidad(data.id_modalidad_academica, data.id_carrera, db)
@@ -535,6 +676,144 @@ def crear_admin(
         alumno_apellido=alumno.apellido,
         alumno_ci=alumno.ci,
     )
+
+
+@router.get("/candidatos-migracion", response_model=list[CandidatoMigracion])
+def candidatos_migracion(
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+):
+    finalizados_o_incorporados = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.estado.in_(["finalizado", "incorporado"])
+    ).all()
+
+    retirados_en_finalizada = db.query(DetalleProgramaAlumno).join(
+        ProgramaVersionEdicion,
+    ).filter(
+        DetalleProgramaAlumno.estado == "retirado",
+        ProgramaVersionEdicion.estado == "finalizado",
+    ).all()
+
+    candidatos_dpa = finalizados_o_incorporados + retirados_en_finalizada
+    if not candidatos_dpa:
+        return []
+
+    # Un candidato por alumno: el mismo DPA que _determinar_tipo elegiría
+    # (rama sin edición destino) como origen de la migración.
+    por_alumno: dict[int, DetalleProgramaAlumno] = {}
+    for dpa in candidatos_dpa:
+        actual = por_alumno.get(dpa.id_alumno)
+        if not actual or dpa.id_detalle_programa_alumno > actual.id_detalle_programa_alumno:
+            por_alumno[dpa.id_alumno] = dpa
+
+    alumno_ids = list(por_alumno.keys())
+
+    # Mismo criterio de bloqueo que /solicitud/solicitar: si tiene una
+    # inscripción activa en cualquier edición, no puede iniciar migración.
+    con_activa = {
+        row[0] for row in db.query(DetalleProgramaAlumno.id_alumno).filter(
+            DetalleProgramaAlumno.id_alumno.in_(alumno_ids),
+            DetalleProgramaAlumno.estado.in_(["postulante", "observado", "inscrito"]),
+        ).all()
+    }
+
+    con_pendiente = {
+        row[0] for row in db.query(Solicitud.id_alumno).join(TipoSolicitud).filter(
+            Solicitud.id_alumno.in_(alumno_ids),
+            TipoSolicitud.codigo == "migracion",
+            Solicitud.estado == "pendiente",
+        ).all()
+    }
+
+    pve_ids = {dpa.id_programa_version_edicion for dpa in por_alumno.values()}
+    pves = db.query(ProgramaVersionEdicion).options(
+        joinedload(ProgramaVersionEdicion.programa_version).joinedload(ProgramaVersion.programa)
+    ).filter(ProgramaVersionEdicion.id_programa_version_edicion.in_(pve_ids)).all() if pve_ids else []
+    pve_map = {p.id_programa_version_edicion: p for p in pves}
+
+    alumnos = db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
+    alumno_map = {a.id_alumno: a for a in alumnos}
+
+    resultado = []
+    for alumno_id, dpa in por_alumno.items():
+        if alumno_id in con_activa or alumno_id in con_pendiente:
+            continue
+        alumno = alumno_map.get(alumno_id)
+        pve = pve_map.get(dpa.id_programa_version_edicion)
+        pv = pve.programa_version if pve else None
+        resultado.append(CandidatoMigracion(
+            id_alumno=alumno_id,
+            alumno_nombre=alumno.nombre if alumno else None,
+            alumno_apellido=alumno.apellido if alumno else None,
+            alumno_ci=alumno.ci if alumno else None,
+            id_detalle_programa_alumno=dpa.id_detalle_programa_alumno,
+            dpa_estado=dpa.estado,
+            programa_nombre=pv.programa.nombre_programa if pv else None,
+            edicion_numero=pve.edicion if pve else None,
+            edicion_anio=pve.anio if pve else None,
+            edicion_semestre=pve.semestre if pve else None,
+        ))
+
+    resultado.sort(key=lambda r: (r.alumno_apellido or "", r.alumno_nombre or ""))
+    return resultado
+
+
+@router.get("/candidatos-reincorporacion", response_model=list[CandidatoReincorporacion])
+def candidatos_reincorporacion(
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+):
+    dpas = db.query(DetalleProgramaAlumno).join(
+        ProgramaVersionEdicion,
+    ).filter(
+        DetalleProgramaAlumno.estado == "retirado",
+        ProgramaVersionEdicion.estado.in_(["en_curso", "programado", "reprogramado"]),
+    ).all()
+    if not dpas:
+        return []
+
+    dpa_ids = [d.id_detalle_programa_alumno for d in dpas]
+    con_pendiente = {
+        row[0] for row in db.query(Solicitud.id_detalle_origen).join(TipoSolicitud).filter(
+            Solicitud.id_detalle_origen.in_(dpa_ids),
+            TipoSolicitud.codigo == "reincorporacion",
+            Solicitud.estado == "pendiente",
+        ).all()
+    }
+
+    alumno_ids = {d.id_alumno for d in dpas}
+    alumnos = db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
+    alumno_map = {a.id_alumno: a for a in alumnos}
+
+    pve_ids = {d.id_programa_version_edicion for d in dpas}
+    pves = db.query(ProgramaVersionEdicion).options(
+        joinedload(ProgramaVersionEdicion.programa_version).joinedload(ProgramaVersion.programa)
+    ).filter(ProgramaVersionEdicion.id_programa_version_edicion.in_(pve_ids)).all() if pve_ids else []
+    pve_map = {p.id_programa_version_edicion: p for p in pves}
+
+    resultado = []
+    for dpa in dpas:
+        if dpa.id_detalle_programa_alumno in con_pendiente:
+            continue
+        alumno = alumno_map.get(dpa.id_alumno)
+        pve = pve_map.get(dpa.id_programa_version_edicion)
+        pv = pve.programa_version if pve else None
+        resultado.append(CandidatoReincorporacion(
+            id_alumno=dpa.id_alumno,
+            alumno_nombre=alumno.nombre if alumno else None,
+            alumno_apellido=alumno.apellido if alumno else None,
+            alumno_ci=alumno.ci if alumno else None,
+            id_detalle_programa_alumno=dpa.id_detalle_programa_alumno,
+            id_programa_version_edicion=dpa.id_programa_version_edicion,
+            programa_nombre=pv.programa.nombre_programa if pv else None,
+            edicion_numero=pve.edicion if pve else None,
+            edicion_anio=pve.anio if pve else None,
+            edicion_semestre=pve.semestre if pve else None,
+            edicion_estado=pve.estado if pve else "",
+        ))
+
+    resultado.sort(key=lambda r: (r.alumno_apellido or "", r.alumno_nombre or ""))
+    return resultado
 
 
 @router.get("/puede-migrar")
@@ -860,6 +1139,40 @@ def aprobar(
         )
         db.add(nuevo)
         db.flush()
+
+        # Copiar notas de módulos coincidentes (mismo id_modulo, catálogo compartido
+        # por programa_version) de la edición origen a la edición destino. No toca
+        # el DPA origen: queda intacto como registro histórico.
+        from models.nota import Nota
+        notas_origen = db.query(Nota).filter(
+            Nota.id_detalle_programa_alumno == dpa_origen.id_detalle_programa_alumno
+        ).all()
+        nota_by_dpm_origen = {}
+        for n in notas_origen:
+            prev = nota_by_dpm_origen.get(n.id_detalle_programa_modulo)
+            if not prev or n.id_nota > prev.id_nota:
+                nota_by_dpm_origen[n.id_detalle_programa_modulo] = n
+
+        if nota_by_dpm_origen:
+            dpms_origen_notas = db.query(DetalleProgramaModulo).filter(
+                DetalleProgramaModulo.id_detalle_programa_modulo.in_(nota_by_dpm_origen.keys())
+            ).all()
+            dpms_destino = db.query(DetalleProgramaModulo).filter(
+                DetalleProgramaModulo.id_programa_version_edicion == data.id_programa_version_edicion
+            ).all()
+            dpm_destino_by_modulo = {d.id_modulo: d for d in dpms_destino}
+
+            for dpm_o in dpms_origen_notas:
+                dpm_d = dpm_destino_by_modulo.get(dpm_o.id_modulo)
+                if not dpm_d:
+                    continue
+                nota_o = nota_by_dpm_origen[dpm_o.id_detalle_programa_modulo]
+                db.add(Nota(
+                    id_detalle_programa_alumno=nuevo.id_detalle_programa_alumno,
+                    id_detalle_programa_modulo=dpm_d.id_detalle_programa_modulo,
+                    nota=nota_o.nota,
+                    fecha=nota_o.fecha,
+                ))
 
         migracion = SolicitudMigracion(
             id_solicitud=solicitud.id_solicitud,
