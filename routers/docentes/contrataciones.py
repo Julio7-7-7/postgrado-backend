@@ -5,6 +5,7 @@ from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.contratacion_docente import ContratacionDocente
 from models.docente import Docente
+from models.persona import Persona
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.programa_version import ProgramaVersion
@@ -165,10 +166,12 @@ def listar(
         if estado:
             query = query.filter(ContratacionDocente.estado == estado)
         if q:
-            query = query.join(ContratacionDocente.docente).filter(
+            query = query.join(ContratacionDocente.docente).join(
+                Persona, Docente.id_persona == Persona.id_persona
+            ).filter(
                 or_(
-                    Docente.nombre.ilike(f"%{q}%"),
-                    Docente.apellido.ilike(f"%{q}%"),
+                    Persona.nombre.ilike(f"%{q}%"),
+                    Persona.apellido.ilike(f"%{q}%"),
                 )
             )
         if programa_id:

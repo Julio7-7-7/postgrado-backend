@@ -7,6 +7,7 @@ from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.administrativo import Administrativo
 from models.alumno import Alumno
+from models.persona import Persona
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.historial_inscripcion import HistorialInscripcion
@@ -396,7 +397,9 @@ def _serializar_fila(
 def _nombre_usuario(db: Session, id_usuario: int | None) -> str | None:
     if not id_usuario:
         return None
-    adm = db.query(Administrativo).filter(Administrativo.id_usuario == id_usuario).first()
+    adm = db.query(Administrativo).join(Persona, Administrativo.id_persona == Persona.id_persona).filter(
+        Persona.id_usuario == id_usuario
+    ).first()
     if adm:
         return f"{adm.nombre} {adm.apellido}".strip()
     usr = db.query(Usuario).filter(Usuario.id_usuario == id_usuario).first()
@@ -478,15 +481,16 @@ def buscar_alumnos(
     detalles = (
         db.query(DetalleProgramaAlumno)
         .join(Alumno, DetalleProgramaAlumno.id_alumno == Alumno.id_alumno)
+        .join(Persona, Alumno.id_persona == Persona.id_persona)
         .join(ProgramaVersionEdicion, DetalleProgramaAlumno.id_programa_version_edicion == ProgramaVersionEdicion.id_programa_version_edicion)
         .filter(ProgramaVersionEdicion.estado != "finalizado")
         .filter(DetalleProgramaAlumno.estado != "retirado")
         .filter(
-            Alumno.nombre.ilike(like)
-            | Alumno.apellido.ilike(like)
-            | Alumno.ci.ilike(like)
+            Persona.nombre.ilike(like)
+            | Persona.apellido.ilike(like)
+            | Persona.ci.ilike(like)
         )
-        .order_by(Alumno.apellido, Alumno.nombre)
+        .order_by(Persona.apellido, Persona.nombre)
         .limit(limit)
         .all()
     )

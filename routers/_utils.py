@@ -241,7 +241,10 @@ def nombre_usuario(db: Session, id_usuario: int | None) -> str | None:
         return None
     from models.usuario import Usuario
     from models.administrativo import Administrativo
-    adm = db.query(Administrativo).filter(Administrativo.id_usuario == id_usuario).first()
+    from models.persona import Persona
+    adm = db.query(Administrativo).join(Persona, Administrativo.id_persona == Persona.id_persona).filter(
+        Persona.id_usuario == id_usuario
+    ).first()
     if adm:
         return f"{adm.nombre} {adm.apellido}".strip()
     usr = db.query(Usuario).filter(Usuario.id_usuario == id_usuario).first()

@@ -17,9 +17,17 @@ class Usuario(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 
     usuario_roles = relationship("UsuarioRol", back_populates="usuario", cascade="all, delete-orphan")
-    alumno = relationship("Alumno", back_populates="usuario", uselist=False)
-    docente = relationship("Docente", back_populates="usuario", uselist=False)
-    administrativo = relationship("Administrativo", back_populates="usuario", uselist=False)
+    persona = relationship("Persona", back_populates="usuario", uselist=False)
+
+    # --- Compatibilidad: el resto del código sigue leyendo usuario.alumno/.docente/
+    # .administrativo directo (incluye dependencies.py, zona sensible de auth) — se
+    # delega transparente a través de Persona, sin tocar esos call sites.
+    @property
+    def alumno(self): return self.persona.alumno if self.persona else None
+    @property
+    def docente(self): return self.persona.docente if self.persona else None
+    @property
+    def administrativo(self): return self.persona.administrativo if self.persona else None
 
     @property
     def roles(self):

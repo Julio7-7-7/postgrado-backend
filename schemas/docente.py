@@ -68,7 +68,7 @@ class DocenteBase(BaseModel):
         return v.strip().lower()
 
 class DocenteCreate(DocenteBase):
-    pass
+    confirmar_vinculo: bool = False
 
 class DocenteBuscarResponse(BaseModel):
     id_usuario: int | None = None

@@ -1,6 +1,21 @@
 from pydantic import BaseModel
 
 
+class PersonaConflictoInfo(BaseModel):
+    id_persona: int
+    ci: str | None = None
+    correo: str
+    nombre: str
+    apellido: str
+    celular: str | None = None
+    expedido: str | None = None
+    genero: str | None = None
+    es_alumno: bool = False
+    es_docente: bool = False
+    es_administrativo: bool = False
+    roles: list[str] = []
+
+
 class PersonaCombinadaResponse(BaseModel):
     tipo: str  # alumno | docente | administrativo
     id_persona: int

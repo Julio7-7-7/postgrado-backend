@@ -4,13 +4,12 @@ from sqlalchemy import or_
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.alumno import Alumno
-from models.docente import Docente
-from models.administrativo import Administrativo
-from models.usuario_rol import UsuarioRol
+from models.persona import Persona
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.programa_version_edicion import ProgramaVersionEdicion
 from schemas.alumno import AlumnoCreate, AlumnoUpdate, AlumnoResponse, AlumnoBuscarResponse
 from schemas.auth import UserResponse
+from routers.personas._persona_utils import resolver_o_crear_persona, _roles_de_persona
 
 router = APIRouter(
     prefix="/alumnos",
@@ -26,94 +25,54 @@ def buscar_personas(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("alumnos.crear")),
 ):
-    """Busca por nombre/apellido/CI/correo en alumnos, docentes y administrativos —
-    para que el académico pueda reutilizar los datos de una persona que ya existe con
-    otro perfil (docente/administrativo) en vez de volver a tipearlos al dar de alta
-    un alumno nuevo."""
+    """Busca por nombre/apellido/CI/correo entre TODAS las personas — para que
+    el académico pueda reutilizar los datos de una persona que ya existe con
+    otro perfil (docente/administrativo) en vez de volver a tipearlos al dar
+    de alta un alumno nuevo."""
     patron = f"%{q.strip()}%"
+    personas = db.query(Persona).options(
+        joinedload(Persona.alumno), joinedload(Persona.docente), joinedload(Persona.administrativo),
+    ).filter(or_(
+        Persona.nombre.ilike(patron),
+        Persona.apellido.ilike(patron),
+        Persona.ci.ilike(patron),
+        Persona.correo.ilike(patron),
+    )).order_by(Persona.apellido, Persona.nombre).limit(limit).all()
 
-    filas_alumnos = db.query(Alumno).filter(or_(
-        Alumno.nombre.ilike(patron),
-        Alumno.apellido.ilike(patron),
-        Alumno.ci.ilike(patron),
-        Alumno.correo.ilike(patron),
-    )).order_by(Alumno.apellido, Alumno.nombre).limit(limit).all()
-
-    filas_docentes = db.query(Docente).filter(or_(
-        Docente.nombre.ilike(patron),
-        Docente.apellido.ilike(patron),
-        Docente.ci.ilike(patron),
-        Docente.correo.ilike(patron),
-    )).order_by(Docente.apellido, Docente.nombre).limit(limit).all()
-
-    filas_administrativos = db.query(Administrativo).filter(or_(
-        Administrativo.nombre.ilike(patron),
-        Administrativo.apellido.ilike(patron),
-        Administrativo.ci.ilike(patron),
-        Administrativo.correo.ilike(patron),
-    )).order_by(Administrativo.apellido, Administrativo.nombre).limit(limit).all()
-
-    todos = [*filas_alumnos, *filas_docentes, *filas_administrativos]
-    usuarios_ids = {r.id_usuario for r in todos if r.id_usuario}
-    roles_por_usuario: dict[int, list[str]] = {}
-    if usuarios_ids:
-        for ur in db.query(UsuarioRol).options(joinedload(UsuarioRol.rol)).filter(
-            UsuarioRol.id_usuario.in_(usuarios_ids)
-        ).all():
-            if ur.rol:
-                roles_por_usuario.setdefault(ur.id_usuario, []).append(ur.rol.nombre)
-
-    claves_vistas = set()
-    respuestas = []
-    for titular, es_alumno in [*[(a, True) for a in filas_alumnos], *[(d, False) for d in filas_docentes], *[(t, False) for t in filas_administrativos]]:
-        clave = (titular.ci or "").lower() or (titular.correo or "").lower()
-        if not clave or clave in claves_vistas:
-            continue
-        claves_vistas.add(clave)
-        if es_alumno:
-            id_alumno = titular.id_alumno
-        else:
-            id_alumno = next((a.id_alumno for a in filas_alumnos if a.ci == titular.ci), None)
-        respuestas.append(
-            AlumnoBuscarResponse(
-                id_usuario=titular.id_usuario,
-                email=titular.correo or "",
-                ci=titular.ci,
-                pasaporte=getattr(titular, "pasaporte", None),
-                expedido=getattr(titular, "expedido", None),
-                nombre=titular.nombre,
-                apellido=titular.apellido,
-                fecha_nacimiento=getattr(titular, "fecha_nacimiento", None),
-                genero=getattr(titular, "genero", None),
-                celular=titular.celular,
-                direccion=getattr(titular, "direccion", None),
-                roles=roles_por_usuario.get(titular.id_usuario, []),
-                es_alumno=es_alumno,
-                id_alumno=id_alumno,
-            )
+    return [
+        AlumnoBuscarResponse(
+            id_usuario=p.id_usuario,
+            email=p.correo,
+            ci=p.ci,
+            pasaporte=p.pasaporte,
+            expedido=p.expedido,
+            nombre=p.nombre,
+            apellido=p.apellido,
+            fecha_nacimiento=p.fecha_nacimiento,
+            genero=p.genero,
+            celular=p.celular,
+            direccion=p.direccion,
+            roles=_roles_de_persona(db, p),
+            es_alumno=p.alumno is not None,
+            id_alumno=p.alumno.id_alumno if p.alumno else None,
         )
-    return respuestas[:limit]
+        for p in personas
+    ]
 
 
 @router.post("/", response_model=AlumnoResponse, status_code=201)
 def crear(data: AlumnoCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("alumnos.crear"))):
-    if data.ci:
-        if db.query(Alumno).filter(Alumno.ci == data.ci).first():
-            raise HTTPException(status_code=400, detail="Ya existe un alumno con ese CI")
-    if data.pasaporte:
-        if db.query(Alumno).filter(Alumno.pasaporte == data.pasaporte).first():
-            raise HTTPException(status_code=400, detail="Ya existe un alumno con ese pasaporte")
-    if db.query(Alumno).filter(Alumno.correo == data.correo).first():
-        raise HTTPException(status_code=400, detail="Ya existe un alumno con ese correo")
-    nuevo = Alumno(**data.model_dump())
-    db.add(nuevo)
-    db.flush()
+    persona = resolver_o_crear_persona(db, data, data.confirmar_vinculo)
+
+    if persona.alumno:
+        raise HTTPException(status_code=400, detail="Esa persona ya tiene un perfil de alumno")
 
     # Aunque la persona ya tenga cuenta por otro perfil (docente/administrativo), NO se
-    # vincula ni se le agrega el rol automáticamente: queda "sin cuenta" desde este
-    # perfil hasta que el informático lo reapruebe en `POST /usuarios/asignar-credenciales`
-    # (eso reutiliza la cuenta existente y reinicia la contraseña — ver ese endpoint).
-
+    # le agrega el rol alumno automáticamente: queda "sin cuenta" desde este perfil hasta
+    # que el informático lo reapruebe en `POST /usuarios/asignar-credenciales` (eso
+    # reutiliza la cuenta existente y reinicia la contraseña — ver ese endpoint).
+    nuevo = Alumno(id_persona=persona.id_persona, numero_registro=data.numero_registro)
+    db.add(nuevo)
     db.commit()
     db.refresh(nuevo)
     return nuevo
@@ -125,16 +84,16 @@ def listar(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("alumnos.ver")),
 ):
-    query = db.query(Alumno)
+    query = db.query(Alumno).join(Persona, Alumno.id_persona == Persona.id_persona)
     if q and q.strip():
         patron = f"%{q.strip()}%"
         query = query.filter(or_(
-            Alumno.nombre.ilike(patron),
-            Alumno.apellido.ilike(patron),
-            Alumno.ci.ilike(patron),
-            Alumno.correo.ilike(patron),
+            Persona.nombre.ilike(patron),
+            Persona.apellido.ilike(patron),
+            Persona.ci.ilike(patron),
+            Persona.correo.ilike(patron),
         ))
-    return query.order_by(Alumno.apellido, Alumno.nombre).all()
+    return query.order_by(Persona.apellido, Persona.nombre).all()
 
 
 @router.get("/por-periodo", response_model=list[AlumnoResponse])
@@ -157,7 +116,9 @@ def listar_por_periodo(
     if not ids_alumnos:
         return []
 
-    return db.query(Alumno).filter(Alumno.id_alumno.in_(ids_alumnos)).order_by(Alumno.apellido, Alumno.nombre).all()
+    return db.query(Alumno).join(Persona, Alumno.id_persona == Persona.id_persona).filter(
+        Alumno.id_alumno.in_(ids_alumnos)
+    ).order_by(Persona.apellido, Persona.nombre).all()
 
 
 @router.get("/mi-perfil", response_model=AlumnoResponse)
@@ -183,17 +144,27 @@ def editar(id: int, data: AlumnoUpdate, db: Session = Depends(get_db), current_u
     alumno = db.query(Alumno).filter(Alumno.id_alumno == id).first()
     if not alumno:
         raise HTTPException(status_code=404, detail="No encontrado")
-    if data.ci:
-        if db.query(Alumno).filter(Alumno.ci == data.ci, Alumno.id_alumno != id).first():
-            raise HTTPException(status_code=400, detail="Ya existe un alumno con ese CI")
-    if data.pasaporte:
-        if db.query(Alumno).filter(Alumno.pasaporte == data.pasaporte, Alumno.id_alumno != id).first():
-            raise HTTPException(status_code=400, detail="Ya existe un alumno con ese pasaporte")
-    if data.correo:
-        if db.query(Alumno).filter(Alumno.correo == data.correo, Alumno.id_alumno != id).first():
-            raise HTTPException(status_code=400, detail="Ya existe un alumno con ese correo")
-    for key, value in data.model_dump(exclude_unset=True).items():
-        setattr(alumno, key, value)
+
+    cambios = data.model_dump(exclude_unset=True)
+    tiene_numero_registro = "numero_registro" in cambios
+    numero_registro = cambios.pop("numero_registro", None)
+    persona = alumno.persona
+
+    if "ci" in cambios and cambios["ci"]:
+        if db.query(Persona).filter(Persona.ci == cambios["ci"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese CI")
+    if "pasaporte" in cambios and cambios["pasaporte"]:
+        if db.query(Persona).filter(Persona.pasaporte == cambios["pasaporte"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese pasaporte")
+    if "correo" in cambios and cambios["correo"]:
+        if db.query(Persona).filter(Persona.correo == cambios["correo"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese correo")
+
+    if tiene_numero_registro:
+        alumno.numero_registro = numero_registro
+    for key, value in cambios.items():
+        setattr(persona, key, value)
+
     db.commit()
     db.refresh(alumno)
     return alumno

@@ -55,7 +55,7 @@ class AdministrativoBase(BaseModel):
         return v.strip().lower()
 
 class AdministrativoCreate(AdministrativoBase):
-    pass
+    confirmar_vinculo: bool = False
 
 class AdministrativoBuscarResponse(BaseModel):
     id_usuario: int | None = None
