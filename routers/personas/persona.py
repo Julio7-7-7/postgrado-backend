@@ -1,13 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_, func
 from database import get_db
 from models.usuario import Usuario
 from models.alumno import Alumno
 from models.docente import Docente
 from models.administrativo import Administrativo
-from models.rol import Rol
-from schemas.persona import PersonaResponse, PaginatedPersonasResponse, RolInfo
+from models.usuario_rol import UsuarioRol
+from schemas.persona import PersonaCombinadaResponse, PaginatedPersonasResponse
 from dependencies import get_current_user, require_permiso
 from schemas.auth import UserResponse
 
@@ -17,103 +17,113 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
+MODELOS = {
+    "alumno": (Alumno, "id_alumno"),
+    "docente": (Docente, "id_docente"),
+    "administrativo": (Administrativo, "id_administrativo"),
+}
 
-def _cargar_roles_map(db: Session, usuarios: list) -> dict:
-    ur_ids = [ur.id_rol for u in usuarios for ur in u.usuario_roles if ur.id_rol]
-    if not ur_ids:
-        return {}
-    return {r.id_rol: r for r in db.query(Rol).filter(Rol.id_rol.in_(set(ur_ids))).all()}
+
+def _roles_de_usuarios(db: Session, usuarios_ids: set[int]) -> dict[int, list[str]]:
+    roles: dict[int, list[str]] = {}
+    if not usuarios_ids:
+        return roles
+    for ur in db.query(UsuarioRol).options(joinedload(UsuarioRol.rol)).filter(
+        UsuarioRol.id_usuario.in_(usuarios_ids)
+    ).all():
+        if ur.rol:
+            roles.setdefault(ur.id_usuario, []).append(ur.rol.nombre)
+    return roles
 
 
-def _persona_response(usuario: Usuario, roles_map: dict) -> PersonaResponse:
-    roles = []
-    for ur in usuario.usuario_roles:
-        rol = roles_map.get(ur.id_rol)
-        if rol:
-            roles.append(RolInfo(id_rol=rol.id_rol, nombre=rol.nombre, descripcion=rol.descripcion))
+def _recoger_filas(
+    db: Session,
+    tipo: str | None,
+    con_cuenta: str | None,
+    activo: str | None,
+    patron: str | None,
+) -> list[dict]:
+    tipos = list(MODELOS) if tipo is None else [tipo]
+    filas: list[dict] = []
 
-    return PersonaResponse(
-        id_usuario=usuario.id_usuario,
-        email=usuario.email,
-        activo=usuario.activo,
-        roles=roles,
-        alumno=usuario.alumno,
-        docente=usuario.docente,
-        administrativo=usuario.administrativo,
-        created_at=usuario.created_at,
-    )
+    for t in tipos:
+        model, id_col = MODELOS[t]
+        query = db.query(model)
+        if con_cuenta == "si":
+            query = query.filter(model.id_usuario.isnot(None))
+        elif con_cuenta == "no":
+            query = query.filter(model.id_usuario.is_(None))
+        if activo in ("si", "no"):
+            query = query.join(
+                Usuario, model.id_usuario == Usuario.id_usuario
+            ).filter(Usuario.activo.is_(activo == "si"))
+        if patron:
+            query = query.filter(or_(
+                model.correo.ilike(patron),
+                model.nombre.ilike(patron),
+                model.apellido.ilike(patron),
+                model.ci.ilike(patron),
+            ))
+        for r in query.all():
+            filas.append({
+                "tipo": t,
+                "id_persona": getattr(r, id_col),
+                "ci": r.ci,
+                "pasaporte": getattr(r, "pasaporte", None),
+                "correo": r.correo,
+                "nombre": r.nombre,
+                "apellido": r.apellido,
+                "celular": r.celular,
+                "cargo": getattr(r, "cargo", None),
+                "grado": getattr(r, "grado", None),
+                "titulo": getattr(r, "titulo", None),
+                "estado": getattr(r, "estado", None),
+                "id_usuario": r.id_usuario,
+                "email_login": None,
+                "activo": None,
+            })
+
+    usuarios_ids = {f["id_usuario"] for f in filas if f.get("id_usuario")}
+    if usuarios_ids:
+        usuarios_map = {u.id_usuario: u for u in db.query(Usuario).filter(
+            Usuario.id_usuario.in_(usuarios_ids)
+        ).all()}
+        for f in filas:
+            u = usuarios_map.get(f["id_usuario"])
+            if u:
+                f["email_login"] = u.email
+                f["activo"] = u.activo
+    return filas
 
 
 @router.get("", response_model=PaginatedPersonasResponse)
 def listar_personas(
+    tipo: str | None = Query(None, pattern="^(alumno|docente|administrativo)$"),
+    con_cuenta: str | None = Query(None, pattern="^(si|no)$"),
+    activo: str | None = Query(None, pattern="^(si|no)$"),
     q: str | None = None,
-    rol: str | None = None,
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     _: UserResponse = Depends(require_permiso("usuarios.gestionar")),
 ):
-    query = db.query(Usuario).options(
-        joinedload(Usuario.usuario_roles),
-        joinedload(Usuario.alumno),
-        joinedload(Usuario.docente),
-        joinedload(Usuario.administrativo),
-    ).outerjoin(Usuario.alumno).outerjoin(Usuario.docente).outerjoin(Usuario.administrativo)
+    patron = f"%{q.strip()}%" if q else None
+    filas = _recoger_filas(db, tipo, con_cuenta, activo, patron)
 
-    if q:
-        patron = f"%{q.strip()}%"
-        query = query.filter(
-            or_(
-                Usuario.email.ilike(patron),
-                Usuario.alumno.has(nombre=patron),
-                Usuario.alumno.has(apellido=patron),
-                Usuario.alumno.has(ci=patron),
-                Usuario.docente.has(nombre=patron),
-                Usuario.docente.has(apellido=patron),
-                Usuario.docente.has(ci=patron),
-                Usuario.administrativo.has(nombre=patron),
-                Usuario.administrativo.has(apellido=patron),
-                Usuario.administrativo.has(ci=patron),
-            )
-        )
-
-    if rol:
-        query = query.join(Usuario.usuario_roles).join(Rol).filter(Rol.nombre == rol)
-
-    total = query.count()
+    filas.sort(key=lambda f: ((f["apellido"] or "").lower(), (f["nombre"] or "").lower()))
+    total = len(filas)
     pages = max(1, (total + per_page - 1) // per_page)
     if page > pages:
         page = pages
 
-    usuarios = query.order_by(
-        func.coalesce(Alumno.apellido, Docente.apellido, Administrativo.apellido, ''),
-        func.coalesce(Alumno.nombre, Docente.nombre, Administrativo.nombre, ''),
-    ).offset((page - 1) * per_page).limit(per_page).all()
-    roles_map = _cargar_roles_map(db, usuarios)
+    corte = filas[(page - 1) * per_page: page * per_page]
+    roles = _roles_de_usuarios(db, {f["id_usuario"] for f in corte if f.get("id_usuario")})
+    items = [PersonaCombinadaResponse(**f, roles=roles.get(f["id_usuario"], [])) for f in corte]
 
     return PaginatedPersonasResponse(
-        items=[_persona_response(u, roles_map) for u in usuarios],
+        items=items,
         total=total,
         page=page,
         per_page=per_page,
         pages=pages,
     )
-
-
-@router.get("/{id_usuario}", response_model=PersonaResponse)
-def obtener_persona(
-    id_usuario: int,
-    db: Session = Depends(get_db),
-    _: UserResponse = Depends(require_permiso("usuarios.gestionar")),
-):
-    usuario = db.query(Usuario).options(
-        joinedload(Usuario.usuario_roles),
-        joinedload(Usuario.alumno),
-        joinedload(Usuario.docente),
-        joinedload(Usuario.administrativo),
-    ).filter(Usuario.id_usuario == id_usuario).first()
-    if not usuario:
-        raise HTTPException(status_code=404, detail="Persona no encontrada")
-
-    roles_map = _cargar_roles_map(db, [usuario])
-    return _persona_response(usuario, roles_map)

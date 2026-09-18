@@ -8,7 +8,7 @@ from models.rol import Rol
 from models.alumno import Alumno
 from models.docente import Docente
 from models.administrativo import Administrativo
-from schemas.admin import UserAdminResponse, UserAdminCreate, UserAdminUpdate, UserUpdateRoles, ProfileInfo, PaginatedUsersResponse
+from schemas.admin import UserAdminResponse, AsignarCredenciales, UserAdminUpdate, UserUpdateRoles, ProfileInfo, PaginatedUsersResponse
 from dependencies import get_current_user, require_permiso
 from schemas.auth import UserResponse
 from passlib.context import CryptContext
@@ -112,49 +112,34 @@ def _obtener_datos_perfil(usuario: Usuario) -> dict:
     return {"ci": None, "nombre": "", "apellido": "", "correo": usuario.email, "genero": None, "celular": None}
 
 
-def _auto_crear_perfiles(db: Session, usuario: Usuario, roles_nuevos_ids: set, roles_map: dict):
+def _vincular_perfiles(db: Session, usuario: Usuario, roles_nuevos_ids: set, roles_map: dict):
+    # Al rotar roles solo se VINCULA perfiles ya existentes (registrados desde su módulo),
+    # por correo o CI; no se crean personas desde la gestión de usuarios.
     datos = _obtener_datos_perfil(usuario)
     ci = datos.get("ci")
-    if not ci:
-        return
     correo = datos.get("correo") or usuario.email
     for id_rol in roles_nuevos_ids:
         rol = roles_map.get(id_rol)
         if not rol:
             continue
         if rol.nombre == "docente" and not usuario.docente:
-            existente = db.query(Docente).filter(Docente.ci == ci).first()
-            if existente:
-                if not existente.id_usuario:
-                    existente.id_usuario = usuario.id_usuario
-            else:
-                db.add(Docente(
-                    ci=ci, nombre=datos["nombre"], apellido=datos["apellido"],
-                    correo=correo, genero=datos.get("genero"), celular=datos.get("celular"),
-                    id_usuario=usuario.id_usuario,
-                ))
+            existente = db.query(Docente).filter(func.lower(Docente.correo) == correo.lower()).order_by(Docente.id_docente).first()
+            if not existente and ci:
+                existente = db.query(Docente).filter(Docente.ci == ci).first()
+            if existente and not existente.id_usuario:
+                existente.id_usuario = usuario.id_usuario
         elif rol.nombre == "alumno" and not usuario.alumno:
-            existente = db.query(Alumno).filter(Alumno.ci == ci).first()
-            if existente:
-                if not existente.id_usuario:
-                    existente.id_usuario = usuario.id_usuario
-            else:
-                db.add(Alumno(
-                    ci=ci, nombre=datos["nombre"], apellido=datos["apellido"],
-                    correo=correo, genero=datos.get("genero"), celular=datos.get("celular"),
-                    id_usuario=usuario.id_usuario,
-                ))
+            existente = db.query(Alumno).filter(func.lower(Alumno.correo) == correo.lower()).order_by(Alumno.id_alumno).first()
+            if not existente and ci:
+                existente = db.query(Alumno).filter(Alumno.ci == ci).first()
+            if existente and not existente.id_usuario:
+                existente.id_usuario = usuario.id_usuario
         elif rol.nombre not in ("alumno", "docente") and not usuario.administrativo:
-            existente = db.query(Administrativo).filter(Administrativo.ci == ci).first()
-            if existente:
-                if not existente.id_usuario:
-                    existente.id_usuario = usuario.id_usuario
-            else:
-                db.add(Administrativo(
-                    ci=ci, nombre=datos["nombre"], apellido=datos["apellido"],
-                    correo=correo, celular=datos.get("celular"),
-                    id_usuario=usuario.id_usuario,
-                ))
+            existente = db.query(Administrativo).filter(func.lower(Administrativo.correo) == correo.lower()).order_by(Administrativo.id_administrativo).first()
+            if not existente and ci:
+                existente = db.query(Administrativo).filter(Administrativo.ci == ci).first()
+            if existente and not existente.id_usuario:
+                existente.id_usuario = usuario.id_usuario
 
 
 def _es_unico_admin_informatico(db: Session, id_usuario: int) -> bool:
@@ -261,125 +246,67 @@ def obtener_usuario(
     return _usuario_a_response(usuario)
 
 
-@router.post("", response_model=UserAdminResponse, status_code=201)
-def crear_usuario(
-    data: UserAdminCreate,
+@router.post("/asignar-credenciales", response_model=UserAdminResponse, status_code=201)
+def asignar_credenciales(
+    data: AsignarCredenciales,
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("usuarios.gestionar")),
 ):
-    email_norm = data.email.strip().lower()
+    modelos = {
+        "alumno": (Alumno, "id_alumno"),
+        "docente": (Docente, "id_docente"),
+        "administrativo": (Administrativo, "id_administrativo"),
+    }
+    Model, id_field = modelos[data.tipo]
+    persona = db.query(Model).filter(getattr(Model, id_field) == data.id_persona).first()
+    if not persona:
+        raise HTTPException(status_code=404, detail="Persona no encontrada")
+    if persona.id_usuario:
+        raise HTTPException(status_code=400, detail="Esa persona ya tiene una cuenta de usuario")
 
-    existing = db.query(Usuario).filter(Usuario.email == email_norm).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Ya existe un usuario con ese email")
+    email_norm = (data.email or persona.correo or "").strip().lower()
+    if not email_norm or "@" not in email_norm:
+        raise HTTPException(status_code=400, detail="La persona no tiene correo; indicá uno para la cuenta")
 
-    # Si ya existe un docente activo con ese correo, el usuario se vincula a él en
-    # lugar de crear un perfil duplicado (sino el docente no vería sus módulos).
-    docente_a_vincular = db.query(Docente).filter(
-        func.lower(Docente.correo) == email_norm,
-        Docente.estado == "activo",
-    ).order_by(Docente.id_docente).first()
+    if db.query(Usuario).filter(Usuario.email == email_norm).first():
+        raise HTTPException(status_code=400, detail="Ya existe una cuenta con ese correo")
 
-    if data.ci:
-        ci_norm = data.ci.strip()
-        for Model, label in [(Alumno, "alumno"), (Docente, "docente"), (Administrativo, "administrativo")]:
-            dup = db.query(Model).filter(Model.ci == ci_norm).first()
-            if dup:
-                if Model is Docente and docente_a_vincular and dup.id_docente == docente_a_vincular.id_docente:
-                    continue
-                raise HTTPException(status_code=400, detail=f"La CI ya está registrada en perfiles de tipo {label}")
+    password_seed = persona.ci or getattr(persona, "pasaporte", None)
+    if not password_seed:
+        raise HTTPException(status_code=400, detail="La persona no tiene CI ni pasaporte para fijar la contraseña inicial")
+
+    roles_ids = list(dict.fromkeys(data.roles))
+    base_nombre = {"alumno": "alumno", "docente": "docente", "administrativo": None}[data.tipo]
+    if base_nombre:
+        rol_base = db.query(Rol).filter(Rol.nombre == base_nombre).first()
+        if rol_base:
+            roles_ids = list(dict.fromkeys([*roles_ids, rol_base.id_rol]))
+    if data.tipo == "administrativo" and not data.roles:
+        raise HTTPException(status_code=400, detail="Seleccioná al menos un rol administrativo")
 
     try:
-        password_inicial = ci_norm
+        roles_map = {}
+        if roles_ids:
+            roles_existentes = db.query(Rol).filter(Rol.id_rol.in_(roles_ids)).all()
+            roles_map = {r.id_rol: r for r in roles_existentes}
+            for id_rol in roles_ids:
+                if id_rol not in roles_map:
+                    db.rollback()
+                    raise HTTPException(status_code=400, detail=f"Rol {id_rol} no encontrado")
+
         usuario = Usuario(
             email=email_norm,
-            password_hash=pwd_context.hash(ci_norm),
+            password_hash=pwd_context.hash(password_seed),
             activo=True,
             must_change_password=True,
         )
         db.add(usuario)
         db.flush()
 
-        roles_map = {}
-        tiene_alumno = False
-        if data.roles:
-            roles_existentes = db.query(Rol).filter(Rol.id_rol.in_(data.roles)).all()
-            roles_map = {r.id_rol: r for r in roles_existentes}
-            for id_rol in data.roles:
-                rol = roles_map.get(id_rol)
-                if not rol:
-                    db.rollback()
-                    raise HTTPException(status_code=400, detail=f"Rol {id_rol} no encontrado")
-                db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=id_rol))
-                if rol.nombre == "alumno":
-                    tiene_alumno = True
+        for id_rol in roles_ids:
+            db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=id_rol, rol_activo=True))
 
-        # Rol base alumno siempre se agrega a todo usuario nuevo
-        if not tiene_alumno:
-            rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
-            if rol_alumno:
-                db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_alumno.id_rol))
-
-        db.flush()
-
-        # Vincular al docente existente que ya tiene ese correo (si aplica)
-        if docente_a_vincular:
-            if docente_a_vincular.id_usuario and docente_a_vincular.id_usuario != usuario.id_usuario:
-                db.rollback()
-                raise HTTPException(status_code=400, detail="Ya existe un docente vinculado a otro usuario con ese correo")
-            docente_a_vincular.id_usuario = usuario.id_usuario
-
-        if data.ci:
-            if True:
-                db.add(Alumno(
-                    ci=ci_norm,
-                    pasaporte=data.pasaporte,
-                    nombre=data.nombre.strip(),
-                    apellido=data.apellido.strip(),
-                    celular=data.celular,
-                    correo=email_norm,
-                    numero_registro=data.numero_registro,
-                    expedido=data.expedido,
-                    fecha_nacimiento=data.fecha_nacimiento,
-                    genero=data.genero,
-                    direccion=data.direccion,
-                    id_usuario=usuario.id_usuario,
-                ))
-
-            creo_docente = False
-            creo_administrativo = False
-            for id_rol in data.roles:
-                rol = roles_map.get(id_rol)
-                if not rol:
-                    continue
-                if rol.nombre == "docente":
-                    if docente_a_vincular or creo_docente:
-                        continue
-                    db.add(Docente(
-                        ci=ci_norm,
-                        nombre=data.nombre.strip(),
-                        apellido=data.apellido.strip(),
-                        celular=data.celular,
-                        correo=email_norm,
-                        genero=data.genero,
-                        expedido=data.expedido,
-                        grado=data.grado,
-                        titulo=data.titulo,
-                        id_usuario=usuario.id_usuario,
-                    ))
-                    creo_docente = True
-                elif rol.nombre not in ("alumno", "docente") and not creo_administrativo:
-                    db.add(Administrativo(
-                        ci=ci_norm,
-                        expedido=data.expedido,
-                        nombre=data.nombre.strip(),
-                        apellido=data.apellido.strip(),
-                        celular=data.celular,
-                        correo=email_norm,
-                        cargo=data.cargo or rol.nombre,
-                        id_usuario=usuario.id_usuario,
-                    ))
-                    creo_administrativo = True
+        persona.id_usuario = usuario.id_usuario
 
         db.commit()
         db.refresh(usuario)
@@ -387,10 +314,10 @@ def crear_usuario(
         raise
     except Exception:
         db.rollback()
-        raise HTTPException(status_code=500, detail="Error al crear el usuario")
+        raise HTTPException(status_code=500, detail="Error al asignar las credenciales")
 
     resp = _usuario_a_response(usuario)
-    resp.password_inicial = password_inicial
+    resp.password_inicial = password_seed
     return resp
 
 
@@ -513,17 +440,10 @@ def actualizar_roles_usuario(
     roles_existentes = db.query(Rol).filter(Rol.id_rol.in_(data.roles)).all()
     roles_map = {r.id_rol: r for r in roles_existentes}
 
-    tiene_alumno = any(
-        roles_map.get(id_rol, None) and roles_map[id_rol].nombre == "alumno"
-        for id_rol in data.roles
-    )
-    if not tiene_alumno:
-        raise HTTPException(status_code=400, detail="Todo usuario debe mantener el rol de estudiante como base")
-
     try:
         roles_actuales_ids = {ur.id_rol for ur in usuario.usuario_roles}
         roles_nuevos_ids = set(data.roles) - roles_actuales_ids
-        _auto_crear_perfiles(db, usuario, roles_nuevos_ids, roles_map)
+        _vincular_perfiles(db, usuario, roles_nuevos_ids, roles_map)
 
         db.query(UsuarioRol).filter(UsuarioRol.id_usuario == id_usuario).delete()
 
