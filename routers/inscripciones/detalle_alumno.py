@@ -494,6 +494,10 @@ def inscribir_historico(
         alumno = Alumno(id_persona=persona.id_persona, numero_registro=data.alumno.numero_registro)
         db.add(alumno)
         db.flush()
+    elif data.alumno.numero_registro:
+        # El alumno ya existía (se lo encontró por CI/correo) — igual que en el alta
+        # normal, si viene un número de registro nuevo se actualiza sobre su perfil.
+        alumno.numero_registro = data.alumno.numero_registro
 
     existente = db.query(DetalleProgramaAlumno).filter(
         DetalleProgramaAlumno.id_alumno == alumno.id_alumno,
@@ -510,6 +514,7 @@ def inscribir_historico(
         id_alumno=alumno.id_alumno,
         id_modalidad_academica=data.id_modalidad_academica,
         id_carrera=data.id_carrera,
+        numero_titulo_provision=data.numero_titulo_provision,
         descuento_aplicado=0.0,
         estado="inscrito",
         fecha_inscripcion=data.fecha_inscripcion or date.today(),
