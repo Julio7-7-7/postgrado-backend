@@ -49,10 +49,13 @@ class DetalleProgramaAlumnoCreate(DetalleProgramaAlumnoBase):
     numero_registro: str | None = None
 
 class DetalleProgramaAlumnoHistoricoCreate(BaseModel):
-    """Carga histórica (backfill): crea/inscribe un alumno en una edición ya cerrada."""
+    """Carga histórica (backfill): crea/inscribe un alumno en una edición ya cerrada.
+    A diferencia del alta normal, ninguno de estos dos campos es obligatorio — la
+    carga histórica tolera datos incompletos (registros viejos "sucios")."""
     id_programa_version_edicion: int
     id_modalidad_academica: int
     id_carrera: int | None = None
+    numero_titulo_provision: str | None = None
     fecha_inscripcion: date | None = None
     alumno: AlumnoBase
 

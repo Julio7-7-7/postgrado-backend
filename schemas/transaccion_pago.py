@@ -6,7 +6,7 @@ from schemas.pago import PagoItemResponse
 
 class TransaccionPagoHistoricoCreate(BaseModel):
     """Pago histórico (backfill): registro directo sin orden de pago ni boleta."""
-    monto_total: float = Field(..., gt=0)
+    monto_total: float = Field(..., ge=0)
     fecha_pago: date
 
 
