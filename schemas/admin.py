@@ -48,6 +48,7 @@ class UserAdminResponse(BaseModel):
     id_roles: list[int]
     perfiles: list[ProfileInfo] = []
     password_inicial: str | None = None
+    cuenta_reutilizada: bool = False
     created_at: datetime
     ci: str | None = None
     nombre: str | None = None
