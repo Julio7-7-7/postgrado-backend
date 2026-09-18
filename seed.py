@@ -117,13 +117,20 @@ def seed():
     ]
 
     # Corrección del tribunal: el admin informático no gestiona personas; la creación/
-    # edición de alumnos/docentes/administrativos queda para adm_academico y adm_legal.
+    # edición/consulta de alumnos/docentes/administrativos queda para adm_academico y
+    # adm_legal. El informático solo asigna credenciales vía `usuarios.gestionar`.
     PERMISOS_PERSONA_CRUD = {
         "alumnos.crear", "alumnos.editar",
         "docentes.crear", "docentes.editar",
         "administrativos.crear", "administrativos.editar",
     }
-    permisos_acceso_total = [p for p in permisos if p not in PERMISOS_PERSONA_CRUD]
+    PERMISOS_PERSONA_VER = {
+        "alumnos.ver", "docentes.ver", "administrativos.ver",
+    }
+    permisos_acceso_total = [
+        p for p in permisos
+        if p not in PERMISOS_PERSONA_CRUD and p not in PERMISOS_PERSONA_VER
+    ]
 
     roles_permisos_map = {
         "adm_informatico": permisos_acceso_total,
