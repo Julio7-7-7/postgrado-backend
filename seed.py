@@ -67,6 +67,7 @@ def _crear_usuario_admin(email, password, ci, nombre, apellido):
 def seed():
     roles_data = {
         "adm_informatico": "Acceso total al sistema. Gestiona roles, usuarios y configuración.",
+        "adm_academico": "Gestiona estudiantes y docentes: registro de alumnos, inscripciones y alta/edición de docentes.",
         "adm_legal": "Gestiona programas, ediciones, módulos, docentes, contrataciones y revisión documental.",
         "adm_contable": "Registra y consulta pagos de estudiantes. Acceso limitado a alumnos.",
         "adm_director": "Aprueba informes finales, supervisa el sistema.",
@@ -115,8 +116,30 @@ def seed():
         "usuarios.gestionar",
     ]
 
+    # Corrección del tribunal: el admin informático no gestiona personas; la creación/
+    # edición de alumnos/docentes/administrativos queda para adm_academico y adm_legal.
+    PERMISOS_PERSONA_CRUD = {
+        "alumnos.crear", "alumnos.editar",
+        "docentes.crear", "docentes.editar",
+        "administrativos.crear", "administrativos.editar",
+    }
+    permisos_acceso_total = [p for p in permisos if p not in PERMISOS_PERSONA_CRUD]
+
     roles_permisos_map = {
-        "adm_informatico": permisos,
+        "adm_informatico": permisos_acceso_total,
+
+        "adm_academico": [
+            "dashboard.ver",
+            "alumnos.ver", "alumnos.crear", "alumnos.editar",
+            "docentes.ver", "docentes.crear", "docentes.editar",
+            "ediciones.ver",
+            "tipos_programa.ver",
+            "modalidades_academicas.ver",
+            "carreras.ver",
+            "requisitos.ver",
+            "tipos_descuento.ver",
+            "historial.ver",
+        ],
 
         "adm_legal": [
             "dashboard.ver",
@@ -125,6 +148,7 @@ def seed():
             "modulos.ver", "modulos.crear", "modulos.editar", "modulos.eliminar",
             "horarios.ver", "horarios.crear", "horarios.editar",
             "docentes.ver",
+            "administrativos.ver", "administrativos.crear", "administrativos.editar",
             "contrataciones.ver", "contrataciones.crear", "contrataciones.editar", "contrataciones.eliminar",
             "alumnos.ver",
             "documentos.revisar", "documentos.aprobar",
@@ -232,7 +256,7 @@ def seed():
     for nombre_rol_legacy in ("Adm Informatico",):
         rol_legacy = db.query(Rol).filter(Rol.nombre == nombre_rol_legacy).first()
         if rol_legacy:
-            for codigo in permisos:
+            for codigo in permisos_acceso_total:
                 perm = db.query(Permiso).filter(Permiso.codigo == codigo).first()
                 if not perm:
                     continue
