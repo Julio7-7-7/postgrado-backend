@@ -107,6 +107,23 @@ class AlumnoUpdate(BaseModel):
             raise ValueError("Correo inválido")
         return v.strip().lower() if v else v
 
+class AlumnoBuscarResponse(BaseModel):
+    id_usuario: int | None = None
+    email: str
+    ci: str | None = None
+    pasaporte: str | None = None
+    expedido: str | None = None
+    nombre: str | None = None
+    apellido: str | None = None
+    fecha_nacimiento: date | None = None
+    genero: str | None = None
+    celular: str | None = None
+    direccion: str | None = None
+    roles: list[str] = []
+    es_alumno: bool = False
+    id_alumno: int | None = None
+
+
 class AlumnoResponse(BaseModel):
     ci: str | None = None
     pasaporte: str | None = None

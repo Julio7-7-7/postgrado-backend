@@ -74,6 +74,7 @@ def buscar_personas(
                 id_usuario=titular.id_usuario,
                 email=titular.correo or "",
                 ci=titular.ci,
+                expedido=getattr(titular, "expedido", None),
                 nombre=titular.nombre,
                 apellido=titular.apellido,
                 genero=getattr(titular, "genero", None),

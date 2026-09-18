@@ -1,11 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import or_
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.alumno import Alumno
+from models.docente import Docente
+from models.administrativo import Administrativo
+from models.usuario_rol import UsuarioRol
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.programa_version_edicion import ProgramaVersionEdicion
-from schemas.alumno import AlumnoCreate, AlumnoUpdate, AlumnoResponse
+from schemas.alumno import AlumnoCreate, AlumnoUpdate, AlumnoResponse, AlumnoBuscarResponse
 from schemas.auth import UserResponse
 
 router = APIRouter(
@@ -13,6 +17,82 @@ router = APIRouter(
     tags=["Alumnos"],
     dependencies=[Depends(get_current_user)]
 )
+
+
+@router.get("/buscar", response_model=list[AlumnoBuscarResponse])
+def buscar_personas(
+    q: str = Query(..., min_length=1, max_length=80),
+    limit: int = Query(10, ge=1, le=30),
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("alumnos.crear")),
+):
+    """Busca por nombre/apellido/CI/correo en alumnos, docentes y administrativos —
+    para que el académico pueda reutilizar los datos de una persona que ya existe con
+    otro perfil (docente/administrativo) en vez de volver a tipearlos al dar de alta
+    un alumno nuevo."""
+    patron = f"%{q.strip()}%"
+
+    filas_alumnos = db.query(Alumno).filter(or_(
+        Alumno.nombre.ilike(patron),
+        Alumno.apellido.ilike(patron),
+        Alumno.ci.ilike(patron),
+        Alumno.correo.ilike(patron),
+    )).order_by(Alumno.apellido, Alumno.nombre).limit(limit).all()
+
+    filas_docentes = db.query(Docente).filter(or_(
+        Docente.nombre.ilike(patron),
+        Docente.apellido.ilike(patron),
+        Docente.ci.ilike(patron),
+        Docente.correo.ilike(patron),
+    )).order_by(Docente.apellido, Docente.nombre).limit(limit).all()
+
+    filas_administrativos = db.query(Administrativo).filter(or_(
+        Administrativo.nombre.ilike(patron),
+        Administrativo.apellido.ilike(patron),
+        Administrativo.ci.ilike(patron),
+        Administrativo.correo.ilike(patron),
+    )).order_by(Administrativo.apellido, Administrativo.nombre).limit(limit).all()
+
+    todos = [*filas_alumnos, *filas_docentes, *filas_administrativos]
+    usuarios_ids = {r.id_usuario for r in todos if r.id_usuario}
+    roles_por_usuario: dict[int, list[str]] = {}
+    if usuarios_ids:
+        for ur in db.query(UsuarioRol).options(joinedload(UsuarioRol.rol)).filter(
+            UsuarioRol.id_usuario.in_(usuarios_ids)
+        ).all():
+            if ur.rol:
+                roles_por_usuario.setdefault(ur.id_usuario, []).append(ur.rol.nombre)
+
+    claves_vistas = set()
+    respuestas = []
+    for titular, es_alumno in [*[(a, True) for a in filas_alumnos], *[(d, False) for d in filas_docentes], *[(t, False) for t in filas_administrativos]]:
+        clave = (titular.ci or "").lower() or (titular.correo or "").lower()
+        if not clave or clave in claves_vistas:
+            continue
+        claves_vistas.add(clave)
+        if es_alumno:
+            id_alumno = titular.id_alumno
+        else:
+            id_alumno = next((a.id_alumno for a in filas_alumnos if a.ci == titular.ci), None)
+        respuestas.append(
+            AlumnoBuscarResponse(
+                id_usuario=titular.id_usuario,
+                email=titular.correo or "",
+                ci=titular.ci,
+                pasaporte=getattr(titular, "pasaporte", None),
+                expedido=getattr(titular, "expedido", None),
+                nombre=titular.nombre,
+                apellido=titular.apellido,
+                fecha_nacimiento=getattr(titular, "fecha_nacimiento", None),
+                genero=getattr(titular, "genero", None),
+                celular=titular.celular,
+                direccion=getattr(titular, "direccion", None),
+                roles=roles_por_usuario.get(titular.id_usuario, []),
+                es_alumno=es_alumno,
+                id_alumno=id_alumno,
+            )
+        )
+    return respuestas[:limit]
 
 
 @router.post("/", response_model=AlumnoResponse, status_code=201)
@@ -37,9 +117,6 @@ def crear(data: AlumnoCreate, db: Session = Depends(get_db), current_user: UserR
     db.commit()
     db.refresh(nuevo)
     return nuevo
-
-
-from sqlalchemy import or_
 
 
 @router.get("/", response_model=list[AlumnoResponse])

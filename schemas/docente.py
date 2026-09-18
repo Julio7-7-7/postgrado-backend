@@ -74,6 +74,7 @@ class DocenteBuscarResponse(BaseModel):
     id_usuario: int | None = None
     email: str
     ci: str | None = None
+    expedido: str | None = None
     nombre: str | None = None
     apellido: str | None = None
     genero: str | None = None
