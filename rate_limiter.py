@@ -1,3 +1,4 @@
+import os
 import time
 from collections import defaultdict
 from fastapi import HTTPException, status, Request
@@ -6,9 +7,12 @@ from fastapi import HTTPException, status, Request
 _login_attempts: dict[str, list[float]] = defaultdict(list)
 MAX_ATTEMPTS = 5
 WINDOW_SECONDS = 900
+RATE_LIMIT_DISABLED = os.getenv("RATE_LIMIT_DISABLED", "").strip().lower() in ("1", "true", "yes")
 
 
 def check_rate_limit(request: Request):
+    if RATE_LIMIT_DISABLED:
+        return
     ip = request.client.host if request.client else "unknown"
     now = time.time()
     _login_attempts[ip] = [t for t in _login_attempts[ip] if now - t < WINDOW_SECONDS]
