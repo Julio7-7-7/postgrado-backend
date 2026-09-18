@@ -1,5 +1,5 @@
 from database import SessionLocal
-from models import Rol, Permiso, RolesPermiso, ModalidadAcademica, Requisito, Usuario, UsuarioRol, Alumno, Docente, Administrativo, TipoPrograma, ModalidadRequisito
+from models import Rol, Permiso, RolesPermiso, ModalidadAcademica, Requisito, Usuario, UsuarioRol, Persona, Alumno, Docente, Administrativo, TipoPrograma, ModalidadRequisito
 from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
 from models.tipo_descuento_requisito import TipoDescuentoRequisito
@@ -49,17 +49,21 @@ def _crear_usuario_admin(email, password, ci, nombre, apellido):
     else:
         print("  🔄 Role ya asignado: adm_informatico (acceso total)")
 
+    persona = db.query(Persona).filter(Persona.id_usuario == usuario.id_usuario).first()
+    if not persona:
+        persona, _ = get_or_create(
+            Persona,
+            correo=email,
+            defaults={"ci": ci, "nombre": nombre, "apellido": apellido, "celular": "70000000"},
+        )
+        if not persona.id_usuario:
+            persona.id_usuario = usuario.id_usuario
+            db.commit()
+
     get_or_create(
         Administrativo,
-        id_usuario=usuario.id_usuario,
-        defaults={
-            "ci": ci,
-            "nombre": nombre,
-            "apellido": apellido,
-            "cargo": "Administrador Informático",
-            "correo": email,
-            "celular": "70000000",
-        },
+        id_persona=persona.id_persona,
+        defaults={"cargo": "Administrador Informático"},
     )
     print(f"  ✅ Perfil administrativo: {nombre} {apellido}")
 
@@ -528,52 +532,44 @@ def seed():
     else:
         print(f"  🔄 Usuario ya existe: {email}")
 
+    persona_julio, _ = get_or_create(
+        Persona,
+        ci="12345678",
+        defaults={
+            "nombre": "Julio",
+            "apellido": "Toledo",
+            "fecha_nacimiento": date(1995, 5, 15),
+            "genero": "masculino",
+            "expedido": "LP",
+            "celular": "70000000",
+            "correo": email,
+            "direccion": "Calle Ficticia 123",
+            "id_usuario": usuario.id_usuario,
+        },
+    )
+    if not persona_julio.id_usuario:
+        persona_julio.id_usuario = usuario.id_usuario
+        db.commit()
+
     roles_usuario = {
         "adm_informatico": {
             "crear_perfil": lambda usr: get_or_create(
                 Administrativo,
-                defaults={
-                    "nombre": "Julio",
-                    "apellido": "Toledo",
-                    "cargo": "Administrador Informático",
-                    "correo": email,
-                    "celular": "70000000",
-                    "id_usuario": usr.id_usuario,
-                },
-                ci="12345678",
+                id_persona=persona_julio.id_persona,
+                defaults={"cargo": "Administrador Informático"},
             )
         },
         "docente": {
             "crear_perfil": lambda usr: get_or_create(
                 Docente,
-                defaults={
-                    "nombre": "Julio",
-                    "apellido": "Toledo",
-                    "genero": "masculino",
-                    "expedido": "LP",
-                    "grado": "Lic.",
-                    "titulo": "Ingeniero de Sistemas",
-                    "celular": "70000000",
-                    "correo": email,
-                    "id_usuario": usr.id_usuario,
-                },
-                ci="12345678",
+                id_persona=persona_julio.id_persona,
+                defaults={"grado": "Lic.", "titulo": "Ingeniero de Sistemas"},
             )
         },
         "alumno": {
             "crear_perfil": lambda usr: get_or_create(
                 Alumno,
-                defaults={
-                    "nombre": "Julio",
-                    "apellido": "Toledo",
-                    "fecha_nacimiento": date(1995, 5, 15),
-                    "genero": "masculino",
-                    "celular": "70000000",
-                    "correo": email,
-                    "direccion": "Calle Ficticia 123",
-                    "id_usuario": usr.id_usuario,
-                },
-                ci="12345678",
+                id_persona=persona_julio.id_persona,
             )
         },
     }

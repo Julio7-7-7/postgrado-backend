@@ -52,7 +52,7 @@ class AlumnoBase(BaseModel):
         return v.strip().lower()
 
 class AlumnoCreate(AlumnoBase):
-    pass
+    confirmar_vinculo: bool = False
 
 
 class AlumnoUpdate(BaseModel):

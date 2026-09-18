@@ -3,6 +3,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from models.usuario import Usuario
+from models.persona import Persona
 from models.alumno import Alumno
 from models.docente import Docente
 from models.administrativo import Administrativo
@@ -48,37 +49,37 @@ def _recoger_filas(
 
     for t in tipos:
         model, id_col = MODELOS[t]
-        query = db.query(model)
+        query = db.query(model, Persona).join(Persona, model.id_persona == Persona.id_persona)
         if con_cuenta == "si":
-            query = query.filter(model.id_usuario.isnot(None))
+            query = query.filter(Persona.id_usuario.isnot(None))
         elif con_cuenta == "no":
-            query = query.filter(model.id_usuario.is_(None))
+            query = query.filter(Persona.id_usuario.is_(None))
         if activo in ("si", "no"):
             query = query.join(
-                Usuario, model.id_usuario == Usuario.id_usuario
+                Usuario, Persona.id_usuario == Usuario.id_usuario
             ).filter(Usuario.activo.is_(activo == "si"))
         if patron:
             query = query.filter(or_(
-                model.correo.ilike(patron),
-                model.nombre.ilike(patron),
-                model.apellido.ilike(patron),
-                model.ci.ilike(patron),
+                Persona.correo.ilike(patron),
+                Persona.nombre.ilike(patron),
+                Persona.apellido.ilike(patron),
+                Persona.ci.ilike(patron),
             ))
-        for r in query.all():
+        for r, p in query.all():
             filas.append({
                 "tipo": t,
                 "id_persona": getattr(r, id_col),
-                "ci": r.ci,
-                "pasaporte": getattr(r, "pasaporte", None),
-                "correo": r.correo,
-                "nombre": r.nombre,
-                "apellido": r.apellido,
-                "celular": r.celular,
+                "ci": p.ci,
+                "pasaporte": p.pasaporte,
+                "correo": p.correo,
+                "nombre": p.nombre,
+                "apellido": p.apellido,
+                "celular": p.celular,
                 "cargo": getattr(r, "cargo", None),
                 "grado": getattr(r, "grado", None),
                 "titulo": getattr(r, "titulo", None),
                 "estado": getattr(r, "estado", None),
-                "id_usuario": r.id_usuario,
+                "id_usuario": p.id_usuario,
                 "email_login": None,
                 "activo": None,
             })

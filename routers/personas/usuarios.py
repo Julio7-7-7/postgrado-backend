@@ -5,6 +5,7 @@ from database import get_db
 from models.usuario import Usuario
 from models.usuario_rol import UsuarioRol
 from models.rol import Rol
+from models.persona import Persona
 from models.alumno import Alumno
 from models.docente import Docente
 from models.administrativo import Administrativo
@@ -123,23 +124,29 @@ def _vincular_perfiles(db: Session, usuario: Usuario, roles_nuevos_ids: set, rol
         if not rol:
             continue
         if rol.nombre == "docente" and not usuario.docente:
-            existente = db.query(Docente).filter(func.lower(Docente.correo) == correo.lower()).order_by(Docente.id_docente).first()
+            existente = db.query(Docente).join(Persona, Docente.id_persona == Persona.id_persona).filter(
+                func.lower(Persona.correo) == correo.lower()
+            ).order_by(Docente.id_docente).first()
             if not existente and ci:
-                existente = db.query(Docente).filter(Docente.ci == ci).first()
-            if existente and not existente.id_usuario:
-                existente.id_usuario = usuario.id_usuario
+                existente = db.query(Docente).join(Persona, Docente.id_persona == Persona.id_persona).filter(Persona.ci == ci).first()
+            if existente and not existente.persona.id_usuario:
+                existente.persona.id_usuario = usuario.id_usuario
         elif rol.nombre == "alumno" and not usuario.alumno:
-            existente = db.query(Alumno).filter(func.lower(Alumno.correo) == correo.lower()).order_by(Alumno.id_alumno).first()
+            existente = db.query(Alumno).join(Persona, Alumno.id_persona == Persona.id_persona).filter(
+                func.lower(Persona.correo) == correo.lower()
+            ).order_by(Alumno.id_alumno).first()
             if not existente and ci:
-                existente = db.query(Alumno).filter(Alumno.ci == ci).first()
-            if existente and not existente.id_usuario:
-                existente.id_usuario = usuario.id_usuario
+                existente = db.query(Alumno).join(Persona, Alumno.id_persona == Persona.id_persona).filter(Persona.ci == ci).first()
+            if existente and not existente.persona.id_usuario:
+                existente.persona.id_usuario = usuario.id_usuario
         elif rol.nombre not in ("alumno", "docente") and not usuario.administrativo:
-            existente = db.query(Administrativo).filter(func.lower(Administrativo.correo) == correo.lower()).order_by(Administrativo.id_administrativo).first()
+            existente = db.query(Administrativo).join(Persona, Administrativo.id_persona == Persona.id_persona).filter(
+                func.lower(Persona.correo) == correo.lower()
+            ).order_by(Administrativo.id_administrativo).first()
             if not existente and ci:
-                existente = db.query(Administrativo).filter(Administrativo.ci == ci).first()
-            if existente and not existente.id_usuario:
-                existente.id_usuario = usuario.id_usuario
+                existente = db.query(Administrativo).join(Persona, Administrativo.id_persona == Persona.id_persona).filter(Persona.ci == ci).first()
+            if existente and not existente.persona.id_usuario:
+                existente.persona.id_usuario = usuario.id_usuario
 
 
 def _es_unico_admin_informatico(db: Session, id_usuario: int) -> bool:
@@ -172,25 +179,19 @@ def listar_usuarios(
 ):
     query = db.query(Usuario).options(
         joinedload(Usuario.usuario_roles),
-        joinedload(Usuario.alumno),
-        joinedload(Usuario.docente),
-        joinedload(Usuario.administrativo),
-    ).outerjoin(Usuario.alumno).outerjoin(Usuario.docente).outerjoin(Usuario.administrativo)
+        joinedload(Usuario.persona).joinedload(Persona.alumno),
+        joinedload(Usuario.persona).joinedload(Persona.docente),
+        joinedload(Usuario.persona).joinedload(Persona.administrativo),
+    ).outerjoin(Persona, Usuario.id_usuario == Persona.id_usuario)
 
     if q:
         patron = f"%{q.strip()}%"
         query = query.filter(
             or_(
                 Usuario.email.ilike(patron),
-                Usuario.alumno.has(nombre=patron),
-                Usuario.alumno.has(apellido=patron),
-                Usuario.alumno.has(ci=patron),
-                Usuario.docente.has(nombre=patron),
-                Usuario.docente.has(apellido=patron),
-                Usuario.docente.has(ci=patron),
-                Usuario.administrativo.has(nombre=patron),
-                Usuario.administrativo.has(apellido=patron),
-                Usuario.administrativo.has(ci=patron),
+                Persona.nombre.ilike(patron),
+                Persona.apellido.ilike(patron),
+                Persona.ci.ilike(patron),
             )
         )
 
@@ -201,8 +202,8 @@ def listar_usuarios(
 
     offset = (page - 1) * per_page
     usuarios = query.order_by(
-        func.coalesce(Alumno.apellido, Docente.apellido, Administrativo.apellido, ''),
-        func.coalesce(Alumno.nombre, Docente.nombre, Administrativo.nombre, ''),
+        func.coalesce(Persona.apellido, ''),
+        func.coalesce(Persona.nombre, ''),
     ).offset(offset).limit(per_page).all()
 
     ur_ids = [ur.id_rol for u in usuarios for ur in u.usuario_roles if ur.id_rol]
@@ -230,9 +231,9 @@ def obtener_usuario(
 ):
     usuario = db.query(Usuario).options(
         joinedload(Usuario.usuario_roles),
-        joinedload(Usuario.alumno),
-        joinedload(Usuario.docente),
-        joinedload(Usuario.administrativo),
+        joinedload(Usuario.persona).joinedload(Persona.alumno),
+        joinedload(Usuario.persona).joinedload(Persona.docente),
+        joinedload(Usuario.persona).joinedload(Persona.administrativo),
     ).filter(Usuario.id_usuario == id_usuario).first()
     if not usuario:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
@@ -258,9 +259,14 @@ def asignar_credenciales(
         "administrativo": (Administrativo, "id_administrativo"),
     }
     Model, id_field = modelos[data.tipo]
-    persona = db.query(Model).filter(getattr(Model, id_field) == data.id_persona).first()
-    if not persona:
+    # `data.id_persona` es el id de la fila de ESE rol (id_alumno/id_docente/
+    # id_administrativo), no `Persona.id_persona` — así lo consume el frontend
+    # desde el índice de personas (una fila por rol). Se resuelve a la Persona
+    # real detrás para operar las credenciales ahí.
+    fila_rol = db.query(Model).filter(getattr(Model, id_field) == data.id_persona).first()
+    if not fila_rol:
         raise HTTPException(status_code=404, detail="Persona no encontrada")
+    persona = fila_rol.persona
     if persona.id_usuario:
         raise HTTPException(status_code=400, detail="Esa persona ya tiene una cuenta de usuario")
 
@@ -364,67 +370,47 @@ def editar_usuario(
 
     if data.ci:
         ci = data.ci.strip()
-        for Model, label in [(Alumno, "alumno"), (Docente, "docente"), (Administrativo, "administrativo")]:
-            dup = db.query(Model).filter(Model.ci == ci, Model.id_usuario != id_usuario).first()
-            if dup:
-                raise HTTPException(status_code=400, detail=f"La CI ya está registrada en perfiles de tipo {label}")
+        dup = db.query(Persona).filter(Persona.ci == ci, Persona.id_usuario != id_usuario).first()
+        if dup:
+            raise HTTPException(status_code=400, detail="La CI ya está registrada en otra persona")
 
     try:
         enviados = set(data.model_fields_set)
+        persona = usuario.persona
+
+        if persona:
+            if data.ci is not None and "ci" in enviados:
+                persona.ci = data.ci.strip()
+            if data.nombre is not None and "nombre" in enviados:
+                persona.nombre = data.nombre.strip()
+            if data.apellido is not None and "apellido" in enviados:
+                persona.apellido = data.apellido.strip()
+            if data.celular is not None and "celular" in enviados:
+                persona.celular = data.celular
+            if "expedido" in enviados:
+                persona.expedido = data.expedido
+            if "genero" in enviados:
+                persona.genero = data.genero
+            if "pasaporte" in enviados:
+                persona.pasaporte = data.pasaporte
+            if "direccion" in enviados:
+                persona.direccion = data.direccion
+            if "fecha_nacimiento" in enviados:
+                persona.fecha_nacimiento = data.fecha_nacimiento
 
         if usuario.alumno:
-            if data.ci is not None and "ci" in enviados:
-                usuario.alumno.ci = data.ci.strip()
-            if data.nombre is not None and "nombre" in enviados:
-                usuario.alumno.nombre = data.nombre.strip()
-            if data.apellido is not None and "apellido" in enviados:
-                usuario.alumno.apellido = data.apellido.strip()
-            if data.celular is not None and "celular" in enviados:
-                usuario.alumno.celular = data.celular
             if "numero_registro" in enviados:
                 usuario.alumno.numero_registro = data.numero_registro
-            if "expedido" in enviados:
-                usuario.alumno.expedido = data.expedido
-            if "fecha_nacimiento" in enviados:
-                usuario.alumno.fecha_nacimiento = data.fecha_nacimiento
-            if "genero" in enviados:
-                usuario.alumno.genero = data.genero
-            if "pasaporte" in enviados:
-                usuario.alumno.pasaporte = data.pasaporte
-            if "direccion" in enviados:
-                usuario.alumno.direccion = data.direccion
 
         if usuario.docente:
-            if data.ci is not None and "ci" in enviados:
-                usuario.docente.ci = data.ci.strip()
-            if data.nombre is not None and "nombre" in enviados:
-                usuario.docente.nombre = data.nombre.strip()
-            if data.apellido is not None and "apellido" in enviados:
-                usuario.docente.apellido = data.apellido.strip()
-            if data.celular is not None and "celular" in enviados:
-                usuario.docente.celular = data.celular
-            if "genero" in enviados:
-                usuario.docente.genero = data.genero
-            if "expedido" in enviados:
-                usuario.docente.expedido = data.expedido
             if "grado" in enviados:
                 usuario.docente.grado = data.grado
             if "titulo" in enviados:
                 usuario.docente.titulo = data.titulo
 
         if usuario.administrativo:
-            if data.ci is not None and "ci" in enviados:
-                usuario.administrativo.ci = data.ci.strip()
-            if data.nombre is not None and "nombre" in enviados:
-                usuario.administrativo.nombre = data.nombre.strip()
-            if data.apellido is not None and "apellido" in enviados:
-                usuario.administrativo.apellido = data.apellido.strip()
-            if data.celular is not None and "celular" in enviados:
-                usuario.administrativo.celular = data.celular
             if "cargo" in enviados:
                 usuario.administrativo.cargo = data.cargo
-            if "expedido" in enviados:
-                usuario.administrativo.expedido = data.expedido
 
         db.commit()
         db.refresh(usuario)
