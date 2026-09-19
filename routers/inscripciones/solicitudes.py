@@ -2,6 +2,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func as sql_func
+from sqlalchemy.exc import IntegrityError
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.solicitud import Solicitud
@@ -629,6 +630,13 @@ def crear_admin(
             id_detalle_programa_alumno=nuevo.id_detalle_programa_alumno,
         )
 
+    existente_misma_edicion = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_alumno == data.id_alumno,
+        DetalleProgramaAlumno.id_programa_version_edicion == data.id_programa_version_edicion,
+    ).first()
+    if existente_misma_edicion:
+        raise HTTPException(status_code=400, detail="El alumno ya tiene una inscripción en esta edición")
+
     tipo = db.query(TipoSolicitud).filter(TipoSolicitud.codigo == "incorporacion").first()
     if not tipo:
         raise HTTPException(status_code=400, detail="Tipo de solicitud 'incorporacion' no encontrado en el sistema")
@@ -1063,6 +1071,16 @@ def aprobar(
             inc.id_programa_version_edicion, data.id_modulo_inicio, db
         )
 
+        existente = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_alumno == solicitud.id_alumno,
+            DetalleProgramaAlumno.id_programa_version_edicion == inc.id_programa_version_edicion,
+        ).first()
+        if existente:
+            raise HTTPException(
+                status_code=400,
+                detail="El alumno ya tiene una inscripción en esta edición. Rechazá esta solicitud."
+            )
+
         nuevo = DetalleProgramaAlumno(
             id_programa_version_edicion=inc.id_programa_version_edicion,
             id_alumno=solicitud.id_alumno,
@@ -1163,6 +1181,16 @@ def aprobar(
         id_mod, mod_orden = resolver_modulo_inicio(
             data.id_programa_version_edicion, data.id_modulo_inicio, db
         )
+
+        existente = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_alumno == solicitud.id_alumno,
+            DetalleProgramaAlumno.id_programa_version_edicion == data.id_programa_version_edicion,
+        ).first()
+        if existente:
+            raise HTTPException(
+                status_code=400,
+                detail="El alumno ya tiene una inscripción en la edición destino. Elegí otra edición."
+            )
 
         nuevo = DetalleProgramaAlumno(
             id_programa_version_edicion=data.id_programa_version_edicion,
@@ -1290,7 +1318,16 @@ def aprobar(
     solicitud.estado = "aprobado"
     solicitud.revisado_por_id_usuario = current_user.id_usuario
     solicitud.fecha_revision = datetime.utcnow()
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        if "uq_alumno_edicion" in str(e.orig):
+            raise HTTPException(
+                status_code=400,
+                detail="El alumno ya tiene una inscripción en la edición destino. Rechazá esta solicitud o elegí otra edición.",
+            )
+        raise
     db.refresh(solicitud)
 
     items = _load_con_detalle([solicitud], db)
