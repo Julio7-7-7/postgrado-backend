@@ -90,7 +90,6 @@ def query_base(db):
         joinedload(ContratacionDocente.docente),
         joinedload(ContratacionDocente.detalle_modulo).joinedload(DetalleProgramaModulo.modulo),
         joinedload(ContratacionDocente.detalle_modulo).joinedload(DetalleProgramaModulo.programa_version_edicion).joinedload(ProgramaVersionEdicion.programa_version).joinedload(ProgramaVersion.programa),
-        joinedload(ContratacionDocente.etapa_actual),
     )
 
 

@@ -7,6 +7,7 @@ from routers.academicos import (
     programas, programa_version, programa_version_edicion,
     modulos, detalle_programa_modulo, horarios, modalidades,
     tipo_programa, tipo_descuento, requisitos, carreras,
+    disposicion_horas,
 )
 from routers.inscripciones import (
     detalle_alumno, solicitudes, documentos,
@@ -14,7 +15,7 @@ from routers.inscripciones import (
     historial_modulo,
 )
 from routers.docentes import (
-    contrataciones, etapas, documentos_control, documentos_contratacion,
+    contrataciones, documentos_control, tipo_programa_requisito,
 )
 from routers.notas import calificaciones, informes, certificados
 from routers.pagos import matriz, transacciones, ordenes
@@ -35,6 +36,7 @@ all_routers = [
     persona.router,
     # Académicos
     tipo_programa.router,
+    disposicion_horas.router,
     programas.router,
     programa_version.router,
     modulos.router,
@@ -53,9 +55,8 @@ all_routers = [
     solicitudes.router,
     # Docentes
     contrataciones.router,
-    documentos_contratacion.router,
-    etapas.router,
     documentos_control.router,
+    tipo_programa_requisito.router,
     # Notas
     calificaciones.router,
     informes.router,

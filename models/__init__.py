@@ -2,6 +2,7 @@ from models.tipo_programa import TipoPrograma
 from models.programa import Programa
 from models.programa_version import ProgramaVersion
 from models.modulo import Modulo
+from models.disposicion_horas import DisposicionHoras
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
 from models.programa_version_edicion import ProgramaVersionEdicion
@@ -18,11 +19,9 @@ from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
 from models.modalidad_requisito import ModalidadRequisito
 from models.tipo_descuento_requisito import TipoDescuentoRequisito
+from models.tipo_programa_requisito import TipoProgramaRequisito
 from models.contratacion_docente import ContratacionDocente
-from models.etapa_contratacion import EtapaContratacion
-from models.etapa_requisito import EtapaRequisito
 from models.control_documentacion_contratacion import ControlDocumentacionContratacion
-from models.documento_contratacion import DocumentoContratacion
 from models.rol import Rol
 from models.permiso import Permiso
 from models.roles_permiso import RolesPermiso

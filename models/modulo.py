@@ -10,6 +10,8 @@ class Modulo(Base):
     id_programa_version = Column(Integer, ForeignKey("programas_version.id_programa_version"), nullable=False)
     sigla = Column(String(20), nullable=False, unique=True)
     nombre_modulo = Column(String(200), nullable=False)
+    horas_teoricas = Column(Integer, nullable=False)
+    horas_practicas = Column(Integer, nullable=False)
     horas_academicas = Column(Integer, nullable=False)
     creditos = Column(Integer, nullable=False)
     descripcion = Column(String(500), nullable=True)
