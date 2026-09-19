@@ -5,8 +5,7 @@ from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.control_documentacion_contratacion import ControlDocumentacionContratacion
 from models.contratacion_docente import ContratacionDocente
-from models.etapa_contratacion import EtapaContratacion
-from models.etapa_requisito import EtapaRequisito
+from models.tipo_programa_requisito import TipoProgramaRequisito
 from schemas.control_documentacion_contratacion import (
     ControlDocContratacionUpdate,
     ControlDocContratacionResponse,
@@ -31,9 +30,11 @@ UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "media", "
 def _inicializar_docs_para_contratacion(contratacion_id: int, db: Session) -> bool:
     """Inicializa control_documentacion_contratacion para una contratación.
 
-    Crea registros basándose en las etapas configuradas para el tipo de programa
-    y asigna la primera etapa como actual. Retorna True si se inicializó,
-    False si no había etapas configuradas o ya existían documentos.
+    Arma de una sola vez el checklist plano de requisitos exigidos para el
+    tipo de programa (sin etapas ni orden forzado — mismo patrón que
+    generar_control_documentacion() para estudiantes). Retorna True si se
+    inicializó, False si no hay requisitos configurados o ya existían
+    documentos.
     """
     from models.detalle_programa_modulo import DetalleProgramaModulo
     from models.programa_version_edicion import ProgramaVersionEdicion
@@ -63,38 +64,50 @@ def _inicializar_docs_para_contratacion(contratacion_id: int, db: Session) -> bo
     if not pv:
         return False
 
-    etapas = db.query(EtapaContratacion).filter(
-        EtapaContratacion.id_tipo_programa == pv.programa.id_tipo_programa
-    ).order_by(EtapaContratacion.orden.asc()).all()
-
-    if not etapas:
+    requisitos_ids = [
+        r[0] for r in db.query(TipoProgramaRequisito.id_requisito).filter(
+            TipoProgramaRequisito.id_tipo_programa == pv.programa.id_tipo_programa
+        ).all()
+    ]
+    if not requisitos_ids:
         return False
 
-    primera_etapa = etapas[0]
-    contratacion.id_etapa_actual = primera_etapa.id_etapa
-
-    for etapa in etapas:
-        requisitos_etapa = db.query(EtapaRequisito).filter(
-            EtapaRequisito.id_etapa == etapa.id_etapa
-        ).order_by(EtapaRequisito.orden.asc()).all()
-        for req in requisitos_etapa:
-            nuevo_doc = ControlDocumentacionContratacion(
-                id_contratacion=contratacion_id,
-                id_requisito=req.id_requisito,
-                id_etapa=etapa.id_etapa,
-                estado="pendiente",
-            )
-            db.add(nuevo_doc)
+    for id_requisito in requisitos_ids:
+        db.add(ControlDocumentacionContratacion(
+            id_contratacion=contratacion_id,
+            id_requisito=id_requisito,
+            estado="pendiente",
+        ))
 
     db.commit()
     db.refresh(contratacion)
     return True
 
 
+def _verificar_formalizacion_automatica(id_contratacion: int, db: Session):
+    """Si todos los requisitos de la contratación quedaron aceptados, la
+    formaliza sola — mismo patrón que verificar_inscripcion_automatica()
+    para estudiantes."""
+    contratacion = db.query(ContratacionDocente).filter(
+        ContratacionDocente.id_contratacion == id_contratacion
+    ).first()
+    if not contratacion or contratacion.estado in ("truncado", "formalizado"):
+        return
+
+    docs = db.query(ControlDocumentacionContratacion).filter(
+        ControlDocumentacionContratacion.id_contratacion == id_contratacion
+    ).all()
+    if not docs:
+        return
+
+    if all(d.estado == "aceptado" for d in docs):
+        contratacion.estado = "formalizado"
+        db.commit()
+
+
 def _cargar_con_relations(query):
     return query.options(
         joinedload(ControlDocumentacionContratacion.requisito),
-        joinedload(ControlDocumentacionContratacion.etapa),
         joinedload(ControlDocumentacionContratacion.contratacion),
     )
 
@@ -112,17 +125,13 @@ def _serializar_docs(db: Session, docs) -> list[dict]:
 @router.get("/", response_model=list[ControlDocContratacionResponse])
 def listar(
     contratacion_id: int | None = None,
-    etapa_id: int | None = None,
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("contrataciones.ver")),
 ):
     query = db.query(ControlDocumentacionContratacion)
     if contratacion_id:
         query = query.filter(ControlDocumentacionContratacion.id_contratacion == contratacion_id)
-    if etapa_id:
-        query = query.filter(ControlDocumentacionContratacion.id_etapa == etapa_id)
     return _serializar_docs(db, _cargar_con_relations(query.order_by(
-        ControlDocumentacionContratacion.id_etapa.asc(),
         ControlDocumentacionContratacion.id_control_doc_contratacion.asc(),
     )).all())
 
@@ -147,7 +156,7 @@ def inicializar_documentos(id_contratacion: int, db: Session = Depends(get_db), 
 
     inicializado = _inicializar_docs_para_contratacion(id_contratacion, db)
     if not inicializado:
-        raise HTTPException(status_code=400, detail="No hay etapas configuradas para el tipo de programa de esta contratación o ya existen documentos")
+        raise HTTPException(status_code=400, detail="No hay requisitos configurados para el tipo de programa de esta contratación (configurá la Ruta Documental primero) o ya existen documentos")
 
     return _serializar_docs(db, _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
         ControlDocumentacionContratacion.id_contratacion == id_contratacion
@@ -168,19 +177,6 @@ async def subir_documento(id: int, archivo: UploadFile = File(...), db: Session 
     if contratacion.estado in ("truncado", "formalizado"):
         raise HTTPException(status_code=400, detail="No se pueden subir documentos a una contratación truncada o formalizada")
 
-    if contratacion.id_etapa_actual != doc.id_etapa:
-        raise HTTPException(status_code=400, detail="Solo se pueden subir documentos de la etapa actual")
-
-    # Secuencia obligatoria: sin archivo solo se puede subir el primer requisito pendiente de la etapa.
-    if not doc.url_documento:
-        docs_etapa = db.query(ControlDocumentacionContratacion).filter(
-            ControlDocumentacionContratacion.id_contratacion == doc.id_contratacion,
-            ControlDocumentacionContratacion.id_etapa == doc.id_etapa,
-        ).order_by(ControlDocumentacionContratacion.id_control_doc_contratacion.asc()).all()
-        primero_pendiente = next((d for d in docs_etapa if not d.url_documento), None)
-        if primero_pendiente is not None and primero_pendiente.id_control_doc_contratacion != doc.id_control_doc_contratacion:
-            raise HTTPException(status_code=400, detail="Suba los documentos de la etapa en orden (hay un documento anterior pendiente)")
-
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     ext = os.path.splitext(archivo.filename)[1] if archivo.filename else ".pdf"
     filename = f"{uuid.uuid4()}{ext}"
@@ -192,6 +188,7 @@ async def subir_documento(id: int, archivo: UploadFile = File(...), db: Session 
 
     doc.url_documento = f"/media/contratos_doc/{filename}"
     doc.estado = "entregado"
+    doc.fecha_entrega = date.today()
     db.commit()
     db.refresh(doc)
 
@@ -210,58 +207,20 @@ def actualizar_estado(id: int, data: ControlDocContratacionUpdate, db: Session =
 
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(doc, key, value)
+
+    if doc.estado == "aceptado" and not (doc.numero_cite or "").strip():
+        db.rollback()
+        raise HTTPException(status_code=400, detail="El número de documento es obligatorio para aceptar un requisito")
+
     if doc.estado in ("aceptado", "rechazado"):
         doc.revisado_por_id_usuario = current_user.id_usuario
         doc.fecha_revision = date.today()
     db.commit()
-    db.refresh(doc)
 
+    if doc.estado == "aceptado":
+        _verificar_formalizacion_automatica(doc.id_contratacion, db)
+
+    db.refresh(doc)
     return _serializar_docs(db, [_cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
         ControlDocumentacionContratacion.id_control_doc_contratacion == id
     ).first()])[0]
-
-
-@router.post("/{id_contratacion}/avanzar-etapa", response_model=list[ControlDocContratacionResponse])
-def avanzar_etapa(id_contratacion: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("contrataciones.editar"))):
-    contratacion = db.query(ContratacionDocente).filter(
-        ContratacionDocente.id_contratacion == id_contratacion
-    ).first()
-    if not contratacion:
-        raise HTTPException(status_code=404, detail="Contratación no encontrada")
-    if contratacion.estado in ("truncado", "formalizado"):
-        raise HTTPException(status_code=400, detail="No se puede avanzar una contratación truncada o formalizada")
-    if not contratacion.id_etapa_actual:
-        raise HTTPException(status_code=400, detail="La contratación no tiene etapa actual asignada")
-
-    docs_etapa_actual = db.query(ControlDocumentacionContratacion).filter(
-        ControlDocumentacionContratacion.id_contratacion == id_contratacion,
-        ControlDocumentacionContratacion.id_etapa == contratacion.id_etapa_actual,
-        ControlDocumentacionContratacion.estado != "aceptado",
-    ).all()
-
-    if docs_etapa_actual:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Hay {len(docs_etapa_actual)} documentos pendientes de revisión en la etapa actual",
-        )
-
-    etapa_actual = db.query(EtapaContratacion).filter(
-        EtapaContratacion.id_etapa == contratacion.id_etapa_actual
-    ).first()
-
-    siguiente = db.query(EtapaContratacion).filter(
-        EtapaContratacion.id_tipo_programa == etapa_actual.id_tipo_programa,
-        EtapaContratacion.orden > etapa_actual.orden,
-    ).order_by(EtapaContratacion.orden.asc()).first()
-
-    if siguiente:
-        contratacion.id_etapa_actual = siguiente.id_etapa
-    else:
-        contratacion.estado = "formalizado"
-
-    db.commit()
-    db.refresh(contratacion)
-
-    return _serializar_docs(db, _cargar_con_relations(db.query(ControlDocumentacionContratacion)).filter(
-        ControlDocumentacionContratacion.id_contratacion == id_contratacion
-    ).all())
