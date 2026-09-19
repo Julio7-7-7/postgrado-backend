@@ -1,3 +1,4 @@
+import math
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
@@ -6,6 +7,8 @@ from dependencies import get_current_user, require_permiso
 from models.modulo import Modulo
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.programa_version import ProgramaVersion
+from models.programa import Programa
+from models.disposicion_horas import DisposicionHoras
 from schemas.modulo import ModuloCreate, ModuloUpdate, ModuloResponse
 from schemas.auth import UserResponse
 
@@ -14,6 +17,45 @@ router = APIRouter(
     tags=["Modulos"],
     dependencies=[Depends(get_current_user)]
 )
+
+
+def _id_tipo_programa_de_version(id_programa_version: int, db: Session) -> int:
+    pv = db.query(ProgramaVersion).filter(
+        ProgramaVersion.id_programa_version == id_programa_version
+    ).first()
+    if not pv:
+        raise HTTPException(status_code=404, detail="Versión de programa no encontrada")
+    programa = db.query(Programa).filter(Programa.id_programa == pv.id_programa).first()
+    if not programa:
+        raise HTTPException(status_code=404, detail="Programa no encontrado")
+    return programa.id_tipo_programa
+
+
+def calcular_horas_y_creditos(id_tipo_programa: int, horas_teoricas: int, horas_practicas: int, db: Session) -> tuple[int, int]:
+    """Convierte horas teóricas + prácticas (horas reloj) a horas académicas
+    y créditos, según la disposición de horas ACTIVA del tipo de programa.
+    Los créditos se redondean siempre hacia arriba (ceiling)."""
+    disposicion = db.query(DisposicionHoras).filter(
+        DisposicionHoras.id_tipo_programa == id_tipo_programa,
+        DisposicionHoras.estado == "activo",
+    ).first()
+    if not disposicion:
+        raise HTTPException(
+            status_code=400,
+            detail="Configurá primero la disposición de horas para este tipo de programa",
+        )
+
+    horas_reloj = horas_teoricas + horas_practicas
+    horas_academicas = horas_reloj * 60 / disposicion.minutos_por_hora_academica
+
+    if disposicion.horas_academicas_minimas and horas_academicas < disposicion.horas_academicas_minimas:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El módulo no alcanza el mínimo de {disposicion.horas_academicas_minimas} horas académicas para este tipo de programa",
+        )
+
+    creditos = math.ceil(horas_academicas / float(disposicion.horas_academicas_por_credito))
+    return round(horas_academicas), creditos
 
 @router.post("/", response_model=ModuloResponse, status_code=201)
 def crear(data: ModuloCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("modulos.crear"))):
@@ -35,8 +77,13 @@ def crear(data: ModuloCreate, db: Session = Depends(get_db), current_user: UserR
     if existente:
         raise HTTPException(status_code=400, detail="Ya existe un módulo con esa sigla")
 
+    id_tipo_programa = _id_tipo_programa_de_version(data.id_programa_version, db)
+    horas_academicas, creditos = calcular_horas_y_creditos(
+        id_tipo_programa, data.horas_teoricas, data.horas_practicas, db
+    )
+
     try:
-        nuevo = Modulo(**data.model_dump())
+        nuevo = Modulo(**data.model_dump(), horas_academicas=horas_academicas, creditos=creditos)
         db.add(nuevo)
         db.commit()
         db.refresh(nuevo)
@@ -91,8 +138,15 @@ def editar(id: int, data: ModuloUpdate, db: Session = Depends(get_db), current_u
         if existente:
             raise HTTPException(status_code=400, detail="Ya existe otro módulo con esa sigla")
 
-    for key, value in data.model_dump(exclude_unset=True).items():
+    cambios = data.model_dump(exclude_unset=True)
+    for key, value in cambios.items():
         setattr(modulo, key, value)
+
+    if "horas_teoricas" in cambios or "horas_practicas" in cambios or "id_programa_version" in cambios:
+        id_tipo_programa = _id_tipo_programa_de_version(modulo.id_programa_version, db)
+        modulo.horas_academicas, modulo.creditos = calcular_horas_y_creditos(
+            id_tipo_programa, modulo.horas_teoricas, modulo.horas_practicas, db
+        )
 
     try:
         db.commit()
