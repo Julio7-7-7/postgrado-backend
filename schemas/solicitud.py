@@ -162,6 +162,13 @@ class DestinosRecomendadosResponse(BaseModel):
     destinos: list[DestinoRecomendado] = []
 
 
+class NotaCandidato(BaseModel):
+    modulo_nombre: str
+    modulo_orden: int
+    nota: float
+    calificacion: str | None = None
+
+
 class CandidatoMigracion(BaseModel):
     id_alumno: int
     alumno_nombre: str | None = None
@@ -173,6 +180,7 @@ class CandidatoMigracion(BaseModel):
     edicion_numero: int | None = None
     edicion_anio: int | None = None
     edicion_semestre: int | None = None
+    notas: list[NotaCandidato] = []
 
 
 class CandidatoReincorporacion(BaseModel):
