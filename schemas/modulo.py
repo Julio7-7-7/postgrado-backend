@@ -32,15 +32,13 @@ class ModuloBase(BaseModel):
             raise ValueError("El nombre no puede superar 200 caracteres")
         return v.strip().title()
 
+class ModuloCreate(ModuloBase):
     @field_validator("horas_teoricas", "horas_practicas")
     @classmethod
     def validar_positivos(cls, v):
         if v <= 0:
             raise ValueError("El valor debe ser mayor a 0")
         return v
-
-class ModuloCreate(ModuloBase):
-    pass
 
 class ModuloUpdate(BaseModel):
     id_programa_version: int | None = None
