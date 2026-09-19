@@ -15,7 +15,7 @@ from routers.inscripciones import (
     historial_modulo,
 )
 from routers.docentes import (
-    contrataciones, etapas, documentos_control, documentos_contratacion,
+    contrataciones, documentos_control, tipo_programa_requisito,
 )
 from routers.notas import calificaciones, informes, certificados
 from routers.pagos import matriz, transacciones, ordenes
@@ -55,9 +55,8 @@ all_routers = [
     solicitudes.router,
     # Docentes
     contrataciones.router,
-    documentos_contratacion.router,
-    etapas.router,
     documentos_control.router,
+    tipo_programa_requisito.router,
     # Notas
     calificaciones.router,
     informes.router,

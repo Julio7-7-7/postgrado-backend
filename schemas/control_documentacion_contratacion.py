@@ -4,27 +4,27 @@ from datetime import datetime, date
 
 class ControlDocContratacionCreate(BaseModel):
     id_requisito: int
-    id_etapa: int
 
 
 class ControlDocContratacionUpdate(BaseModel):
     estado: str | None = None
     notas: str | None = None
+    numero_cite: str | None = None
 
 
 class ControlDocContratacionResponse(BaseModel):
     id_control_doc_contratacion: int
     id_contratacion: int
     id_requisito: int
-    id_etapa: int
     url_documento: str | None = None
+    numero_cite: str | None = None
     estado: str
     notas: str | None = None
+    fecha_entrega: date | None = None
     revisado_por_id_usuario: int | None = None
     revisado_por: str | None = None
     fecha_revision: date | None = None
     requisito_nombre: str = ""
-    etapa_nombre: str = ""
     created_at: datetime
     updated_at: datetime
 
@@ -36,7 +36,4 @@ class ControlDocContratacionResponse(BaseModel):
         requisito = getattr(data, 'requisito', None)
         if requisito:
             object.__setattr__(data, 'requisito_nombre', getattr(requisito, 'nombre', '') or '')
-        etapa = getattr(data, 'etapa', None)
-        if etapa:
-            object.__setattr__(data, 'etapa_nombre', getattr(etapa, 'nombre', '') or '')
         return data
