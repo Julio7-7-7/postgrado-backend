@@ -425,8 +425,11 @@ def inscribir_historico(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("carga_historica")),
 ):
-    """Carga histórica (backfill): inscribe directamente a un alumno (estado 'inscrito')
-    en una edición histórica, con fecha de inscripción y sin controles de documentación."""
+    """Carga histórica (backfill): inscribe directamente a un alumno en una edición
+    histórica, con fecha de inscripción y sin controles de documentación. El estado
+    de la inscripción lo elige quien carga (por defecto 'inscrito') — por ejemplo
+    'finalizado' para un tramo de historia ya completo, o 'inscrito' si el alumno
+    sigue cursando de verdad esa edición en paralelo a una migración en curso."""
     pve = db.query(ProgramaVersionEdicion).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == data.id_programa_version_edicion
     ).first()
@@ -516,7 +519,7 @@ def inscribir_historico(
         id_carrera=data.id_carrera,
         numero_titulo_provision=data.numero_titulo_provision,
         descuento_aplicado=0.0,
-        estado="inscrito",
+        estado=data.estado.value,
         fecha_inscripcion=data.fecha_inscripcion or date.today(),
         carga_historica=True,
     )
