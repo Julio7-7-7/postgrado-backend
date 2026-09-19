@@ -95,6 +95,22 @@ def _crear_documentos(solicitud_id, id_tipo_solicitud, carta_url, db):
         db.add(doc)
 
 
+def _dpa_ids_ya_migrados(ids, db) -> set:
+    """DPA ids que ya fueron el origen de una migración aprobada. No deben
+    contar como "inscripción activa bloqueante" para una migración nueva,
+    aunque su estado técnico (ej. 'inscrito') nunca se actualice tras la
+    migración — el alumno puede seguir recibiendo notas ahí con normalidad
+    mientras ya avanzó a otra edición."""
+    if not ids:
+        return set()
+    return {
+        row[0] for row in db.query(HistorialInscripcion.id_detalle_origen).filter(
+            HistorialInscripcion.id_detalle_origen.in_(ids),
+            HistorialInscripcion.tipo_movimiento == "migracion",
+        ).all()
+    }
+
+
 def _determinar_tipo(alumno_id, id_pve_edicion, db):
     if not id_pve_edicion:
         dpa_origen = db.query(DetalleProgramaAlumno).filter(
@@ -299,13 +315,21 @@ def solicitar(
                 detail="Ya tenés una solicitud de migración pendiente"
             )
 
-        dpa_activo = db.query(DetalleProgramaAlumno).join(
-            ProgramaVersionEdicion,
-        ).filter(
+        activas = db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_alumno == alumno_id,
             DetalleProgramaAlumno.estado.in_({"postulante", "observado", "inscrito"}),
-        ).first()
-        if dpa_activo:
+        ).all()
+        ya_migradas = _dpa_ids_ya_migrados(
+            [a.id_detalle_programa_alumno for a in activas], db
+        )
+        # No cuentan como bloqueantes: la propia inscripción de origen de ESTA
+        # migración (recién se está migrando de ahí, todavía no hay historial),
+        # ni las que ya migraron antes (quedaron "inscrito" mientras terminan
+        # de recibir notas, pero ya no son la línea activa del alumno).
+        if any(
+            a.id_detalle_programa_alumno != id_origen and a.id_detalle_programa_alumno not in ya_migradas
+            for a in activas
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="Tenés una inscripción activa en otra edición. Retirate o esperá a que termine."
@@ -428,13 +452,17 @@ def crear_admin(
         if pendiente:
             raise HTTPException(status_code=400, detail="El alumno ya tiene una solicitud de migración pendiente")
 
-        dpa_activo = db.query(DetalleProgramaAlumno).join(
-            ProgramaVersionEdicion,
-        ).filter(
+        activas = db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_alumno == data.id_alumno,
             DetalleProgramaAlumno.estado.in_({"postulante", "observado", "inscrito"}),
-        ).first()
-        if dpa_activo:
+        ).all()
+        ya_migradas = _dpa_ids_ya_migrados(
+            [a.id_detalle_programa_alumno for a in activas], db
+        )
+        if any(
+            a.id_detalle_programa_alumno != id_origen and a.id_detalle_programa_alumno not in ya_migradas
+            for a in activas
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="El alumno tiene una inscripción activa en otra edición. Retiralo o esperá a que termine."
@@ -691,8 +719,13 @@ def candidatos_migracion(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
 ):
+    # "inscrito" también es un origen válido de migración (igual que ya
+    # contempla _determinar_tipo): cubre al alumno que sigue activo de verdad
+    # en la edición de origen (ej. terminando su último módulo pendiente) y
+    # necesita empezar la migración ya, para no perder cupo en la edición
+    # destino, antes de que la de origen termine.
     finalizados_o_incorporados = db.query(DetalleProgramaAlumno).filter(
-        DetalleProgramaAlumno.estado.in_(["finalizado", "incorporado"])
+        DetalleProgramaAlumno.estado.in_(["finalizado", "incorporado", "inscrito"])
     ).all()
 
     # Retirado de una edición donde ya no corresponde reincorporación (no está
@@ -718,14 +751,23 @@ def candidatos_migracion(
 
     alumno_ids = list(por_alumno.keys())
 
-    # Mismo criterio de bloqueo que /solicitud/solicitar: si tiene una
-    # inscripción activa en cualquier edición, no puede iniciar migración.
-    con_activa = {
-        row[0] for row in db.query(DetalleProgramaAlumno.id_alumno).filter(
-            DetalleProgramaAlumno.id_alumno.in_(alumno_ids),
-            DetalleProgramaAlumno.estado.in_(["postulante", "observado", "inscrito"]),
-        ).all()
-    }
+    # Mismo criterio de bloqueo que /solicitud/solicitar: si tiene OTRA
+    # inscripción activa (además de la que es origen de esta migración, y
+    # descontando las que ya migraron de ahí), no puede iniciar migración.
+    activas_rows = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_alumno.in_(alumno_ids),
+        DetalleProgramaAlumno.estado.in_(["postulante", "observado", "inscrito"]),
+    ).all()
+    ya_migradas = _dpa_ids_ya_migrados(
+        [a.id_detalle_programa_alumno for a in activas_rows], db
+    )
+    con_activa = set()
+    for a in activas_rows:
+        origen_candidato = por_alumno.get(a.id_alumno)
+        es_el_propio_origen = origen_candidato and origen_candidato.id_detalle_programa_alumno == a.id_detalle_programa_alumno
+        if a.id_detalle_programa_alumno in ya_migradas or es_el_propio_origen:
+            continue
+        con_activa.add(a.id_alumno)
 
     con_pendiente = {
         row[0] for row in db.query(Solicitud.id_alumno).join(TipoSolicitud).filter(
@@ -896,15 +938,18 @@ def puede_migrar(
         return {"puede": False, "motivo": "Estás retirado. Solicitá reincorporación en su lugar."}
 
     pv = pve.programa_version
-    dpa_activo = db.query(DetalleProgramaAlumno).join(
+    activas = db.query(DetalleProgramaAlumno).join(
         ProgramaVersionEdicion,
     ).filter(
         DetalleProgramaAlumno.id_alumno == current_user.id_profile,
         ProgramaVersionEdicion.id_programa_version == pv.id_programa_version,
         DetalleProgramaAlumno.estado.in_({"postulante", "observado", "inscrito"}),
         DetalleProgramaAlumno.id_detalle_programa_alumno != dpa.id_detalle_programa_alumno,
-    ).first()
-    if dpa_activo:
+    ).all()
+    ya_migradas = _dpa_ids_ya_migrados(
+        [a.id_detalle_programa_alumno for a in activas], db
+    )
+    if any(a.id_detalle_programa_alumno not in ya_migradas for a in activas):
         return {"puede": False, "motivo": "Ya tenés una inscripción activa en otra edición de este programa"}
 
     solicitud_pendiente = db.query(Solicitud).join(TipoSolicitud).filter(

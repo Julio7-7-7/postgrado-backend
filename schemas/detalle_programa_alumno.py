@@ -57,6 +57,7 @@ class DetalleProgramaAlumnoHistoricoCreate(BaseModel):
     id_carrera: int | None = None
     numero_titulo_provision: str | None = None
     fecha_inscripcion: date | None = None
+    estado: EstadoDetalleAlumnoEnum = EstadoDetalleAlumnoEnum.inscrito
     alumno: AlumnoBase
 
 class DetalleProgramaAlumnoUpdate(BaseModel):
