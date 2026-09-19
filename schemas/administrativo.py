@@ -55,11 +55,10 @@ class AdministrativoBase(BaseModel):
         return v.strip().lower()
 
 class AdministrativoCreate(AdministrativoBase):
-    id_usuario: int | None = None
-    roles: list[int] = []
+    confirmar_vinculo: bool = False
 
 class AdministrativoBuscarResponse(BaseModel):
-    id_usuario: int
+    id_usuario: int | None = None
     email: str
     ci: str | None = None
     expedido: str | None = None
@@ -79,15 +78,10 @@ class AdministrativoUpdate(BaseModel):
     correo: str | None = None
     celular: str | None = None
     estado: EstadoAdministrativoEnum | None = None
-    roles: list[int] | None = None
 
 class AdministrativoResponse(AdministrativoBase):
     id_administrativo: int
     id_usuario: int | None = None
-    roles: list[str] = []
-    usuario_creado: bool = False
-    email_login: str | None = None
-    password_inicial: str | None = None
     created_at: datetime
     updated_at: datetime
 

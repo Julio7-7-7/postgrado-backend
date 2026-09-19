@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.contratacion_docente import ContratacionDocente
 from models.docente import Docente
+from models.persona import Persona
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.programa_version import ProgramaVersion
@@ -122,7 +124,18 @@ def crear(data: ContratacionDocenteCreate, db: Session = Depends(get_db), curren
             nuevo.fecha_inicio = detalle.fecha_inicio
             nuevo.fecha_fin = detalle.fecha_fin
         db.add(nuevo)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Carrera entre el chequeo de "ya existe una contratación activa" (arriba)
+            # y el índice único uq_contratacion_vigente: si dos requests casi
+            # simultáneas pasan ambas el SELECT, la segunda choca acá — mismo mensaje
+            # amigable en vez de un 500 crudo (la primera sí quedó guardada).
+            db.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail="Ya existe una contratación activa para este módulo. Trúncala antes de crear una nueva.",
+            )
         db.refresh(nuevo)
 
         # La ruta documental se inicializa automáticamente (según las etapas
@@ -165,10 +178,12 @@ def listar(
         if estado:
             query = query.filter(ContratacionDocente.estado == estado)
         if q:
-            query = query.join(ContratacionDocente.docente).filter(
+            query = query.join(ContratacionDocente.docente).join(
+                Persona, Docente.id_persona == Persona.id_persona
+            ).filter(
                 or_(
-                    Docente.nombre.ilike(f"%{q}%"),
-                    Docente.apellido.ilike(f"%{q}%"),
+                    Persona.nombre.ilike(f"%{q}%"),
+                    Persona.apellido.ilike(f"%{q}%"),
                 )
             )
         if programa_id:

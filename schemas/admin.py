@@ -48,6 +48,7 @@ class UserAdminResponse(BaseModel):
     id_roles: list[int]
     perfiles: list[ProfileInfo] = []
     password_inicial: str | None = None
+    cuenta_reutilizada: bool = False
     created_at: datetime
     ci: str | None = None
     nombre: str | None = None
@@ -66,23 +67,11 @@ class UserAdminResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class UserAdminCreate(BaseModel):
-    email: str
-    tipo_persona: Literal["alumno", "docente", "administrativo"] = "alumno"
-    roles: list[int]
-    ci: str
-    nombre: str
-    apellido: str
-    celular: str | None = None
-    pasaporte: str | None = None
-    direccion: str | None = None
-    cargo: str | None = None
-    numero_registro: str | None = None
-    fecha_nacimiento: date | None = None
-    genero: str | None = None
-    expedido: str | None = None
-    grado: str | None = None
-    titulo: str | None = None
+class AsignarCredenciales(BaseModel):
+    tipo: Literal["alumno", "docente", "administrativo"]
+    id_persona: int
+    roles: list[int] = []
+    email: str | None = None
 
 
 class UserAdminUpdate(BaseModel):

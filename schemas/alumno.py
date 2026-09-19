@@ -52,41 +52,8 @@ class AlumnoBase(BaseModel):
         return v.strip().lower()
 
 class AlumnoCreate(AlumnoBase):
-    pass
+    confirmar_vinculo: bool = False
 
-
-class AlumnoConUsuarioCreate(BaseModel):
-    email: str
-    ci: str
-    nombre: str
-    apellido: str
-    pasaporte: str | None = None
-    celular: str | None = None
-    fecha_nacimiento: date | None = None
-    genero: GeneroEnum | None = None
-    direccion: str | None = None
-    expedido: ExpedidoEnum | None = None
-
-    @field_validator("email")
-    @classmethod
-    def validar_email(cls, v):
-        if "@" not in v:
-            raise ValueError("Correo inválido")
-        return v.strip().lower()
-
-    @field_validator("ci")
-    @classmethod
-    def validar_ci(cls, v):
-        if len(v.strip()) < 5:
-            raise ValueError("El CI debe tener al menos 5 caracteres")
-        return v.strip()
-
-    @field_validator("nombre", "apellido")
-    @classmethod
-    def validar_nombre(cls, v):
-        if len(v.strip()) < 2:
-            raise ValueError("Debe tener al menos 2 caracteres")
-        return v.strip().title()
 
 class AlumnoUpdate(BaseModel):
     ci: str | None = None
@@ -139,6 +106,23 @@ class AlumnoUpdate(BaseModel):
         if v is not None and "@" not in v:
             raise ValueError("Correo inválido")
         return v.strip().lower() if v else v
+
+class AlumnoBuscarResponse(BaseModel):
+    id_usuario: int | None = None
+    email: str
+    ci: str | None = None
+    pasaporte: str | None = None
+    expedido: str | None = None
+    nombre: str | None = None
+    apellido: str | None = None
+    fecha_nacimiento: date | None = None
+    genero: str | None = None
+    celular: str | None = None
+    direccion: str | None = None
+    roles: list[str] = []
+    es_alumno: bool = False
+    id_alumno: int | None = None
+
 
 class AlumnoResponse(BaseModel):
     ci: str | None = None

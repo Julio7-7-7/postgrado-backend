@@ -8,6 +8,7 @@ from models.rol import Rol
 from models.alumno import Alumno
 from models.docente import Docente
 from models.administrativo import Administrativo
+from models.persona import Persona
 from schemas.auth import (
     LoginRequest, SelectRolRequest, TokenResponse, UserResponse,
     MeResponse, LoginStep1Response, RegistroRequest,
@@ -75,19 +76,20 @@ def registro(data: RegistroRequest, request: Request, db: Session = Depends(get_
         record_failed_attempt(request)
         raise HTTPException(status_code=400, detail="Ya existe una cuenta con ese correo electrónico")
 
-    ci_duplicada = None
-    if data.ci:
-        ci_duplicada = db.query(Alumno).filter(Alumno.ci == data.ci.strip()).first()
-    if ci_duplicada:
-        record_failed_attempt(request)
-        raise HTTPException(status_code=400, detail="Ya existe un alumno registrado con esa CI")
+    ci_norm = data.ci.strip() if data.ci else None
+    pasaporte_norm = data.pasaporte.strip().upper() if data.pasaporte else None
 
-    pasaporte_duplicado = None
-    if data.pasaporte:
-        pasaporte_duplicado = db.query(Alumno).filter(Alumno.pasaporte == data.pasaporte.strip().upper()).first()
-    if pasaporte_duplicado:
+    persona_duplicada = None
+    if ci_norm:
+        persona_duplicada = db.query(Persona).filter(Persona.ci == ci_norm).first()
+    if not persona_duplicada and pasaporte_norm:
+        persona_duplicada = db.query(Persona).filter(Persona.pasaporte == pasaporte_norm).first()
+    if persona_duplicada:
         record_failed_attempt(request)
-        raise HTTPException(status_code=400, detail="Ya existe un alumno registrado con ese pasaporte")
+        raise HTTPException(
+            status_code=400,
+            detail="Ya existe una persona registrada con ese CI o pasaporte — contactá al administrador",
+        )
 
     rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
     if not rol_alumno:
@@ -104,12 +106,11 @@ def registro(data: RegistroRequest, request: Request, db: Session = Depends(get_
 
         db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_alumno.id_rol))
 
-        db.add(Alumno(
-            ci=data.ci.strip() if data.ci else None,
-            pasaporte=data.pasaporte.strip().upper() if data.pasaporte else None,
+        persona = Persona(
+            ci=ci_norm,
+            pasaporte=pasaporte_norm,
             nombre=data.nombre.strip().title() if data.nombre else "Pendiente",
             apellido=data.apellido.strip().title() if data.apellido else "Pendiente",
-            numero_registro=data.numero_registro.strip() if data.numero_registro else None,
             expedido=data.expedido.value if data.expedido else None,
             fecha_nacimiento=data.fecha_nacimiento,
             genero=data.genero.value if data.genero else None,
@@ -117,6 +118,13 @@ def registro(data: RegistroRequest, request: Request, db: Session = Depends(get_
             correo=email_normalized,
             direccion=data.direccion.strip() if data.direccion else None,
             id_usuario=usuario.id_usuario,
+        )
+        db.add(persona)
+        db.flush()
+
+        db.add(Alumno(
+            id_persona=persona.id_persona,
+            numero_registro=data.numero_registro.strip() if data.numero_registro else None,
         ))
 
         db.commit()

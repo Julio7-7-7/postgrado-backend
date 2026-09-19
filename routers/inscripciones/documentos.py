@@ -8,6 +8,7 @@ from dependencies import get_current_user, require_permiso
 from models.control_documentacion import ControlDocumentacion
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
+from models.persona import Persona
 from schemas.control_documentacion import ControlDocumentacionCreate, ControlDocumentacionUpdate, ControlDocumentacionResponse, PaginatedControlDocumentacionResponse
 from schemas.auth import UserResponse
 from routers._utils import guardar_documento_base64, eliminar_foto, es_alumno_actual, nombre_usuario
@@ -133,8 +134,10 @@ def listar(
         ).join(
             Alumno,
             DetalleProgramaAlumno.id_alumno == Alumno.id_alumno
+        ).join(
+            Persona, Alumno.id_persona == Persona.id_persona
         ).filter(
-            Alumno.nombre.ilike(like) | Alumno.apellido.ilike(like) | Alumno.ci.ilike(like)
+            Persona.nombre.ilike(like) | Persona.apellido.ilike(like) | Persona.ci.ilike(like)
         )
 
     total = query.count()

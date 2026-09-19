@@ -14,6 +14,7 @@ from models.programa_version import ProgramaVersion
 from models.control_documentacion import ControlDocumentacion
 from models.requisito import Requisito
 from models.alumno import Alumno
+from models.persona import Persona
 from models.carrera import Carrera
 from models.usuario import Usuario
 from models.transaccion_pago import TransaccionPago
@@ -424,8 +425,11 @@ def inscribir_historico(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("carga_historica")),
 ):
-    """Carga histórica (backfill): inscribe directamente a un alumno (estado 'inscrito')
-    en una edición histórica, con fecha de inscripción y sin controles de documentación."""
+    """Carga histórica (backfill): inscribe directamente a un alumno en una edición
+    histórica, con fecha de inscripción y sin controles de documentación. El estado
+    de la inscripción lo elige quien carga (por defecto 'inscrito') — por ejemplo
+    'finalizado' para un tramo de historia ya completo, o 'inscrito' si el alumno
+    sigue cursando de verdad esa edición en paralelo a una migración en curso."""
     pve = db.query(ProgramaVersionEdicion).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == data.id_programa_version_edicion
     ).first()
@@ -445,9 +449,9 @@ def inscribir_historico(
 
     alumno = None
     if ci_norm:
-        alumno = db.query(Alumno).filter(Alumno.ci == ci_norm).first()
+        alumno = db.query(Alumno).join(Persona, Alumno.id_persona == Persona.id_persona).filter(Persona.ci == ci_norm).first()
     if not alumno:
-        alumno = db.query(Alumno).filter(Alumno.correo == correo_norm).first()
+        alumno = db.query(Alumno).join(Persona, Alumno.id_persona == Persona.id_persona).filter(Persona.correo == correo_norm).first()
 
     if not alumno:
         usuario_existente = db.query(Usuario).filter(Usuario.email == correo_norm).first()
@@ -455,6 +459,14 @@ def inscribir_historico(
             raise HTTPException(
                 status_code=400,
                 detail=f"Ya existe un usuario con el correo {correo_norm} pero no un alumno con ese CI",
+            )
+        persona_existente = db.query(Persona).filter(
+            (Persona.ci == ci_norm) if ci_norm else (Persona.correo == correo_norm)
+        ).first()
+        if persona_existente:
+            raise HTTPException(
+                status_code=400,
+                detail="Ya existe una persona registrada con ese CI, pero no como alumno — usá el buscador de personas",
             )
         password_inicial = ci_norm or (data.alumno.pasaporte or "").lower() or correo_norm
         usuario = Usuario(
@@ -468,10 +480,9 @@ def inscribir_historico(
         rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
         if rol_alumno:
             db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_alumno.id_rol))
-        alumno = Alumno(
+        persona = Persona(
             ci=ci_norm,
             pasaporte=data.alumno.pasaporte,
-            numero_registro=data.alumno.numero_registro,
             nombre=data.alumno.nombre,
             apellido=data.alumno.apellido,
             fecha_nacimiento=data.alumno.fecha_nacimiento,
@@ -481,8 +492,15 @@ def inscribir_historico(
             direccion=data.alumno.direccion,
             id_usuario=usuario.id_usuario,
         )
+        db.add(persona)
+        db.flush()
+        alumno = Alumno(id_persona=persona.id_persona, numero_registro=data.alumno.numero_registro)
         db.add(alumno)
         db.flush()
+    elif data.alumno.numero_registro:
+        # El alumno ya existía (se lo encontró por CI/correo) — igual que en el alta
+        # normal, si viene un número de registro nuevo se actualiza sobre su perfil.
+        alumno.numero_registro = data.alumno.numero_registro
 
     existente = db.query(DetalleProgramaAlumno).filter(
         DetalleProgramaAlumno.id_alumno == alumno.id_alumno,
@@ -499,8 +517,9 @@ def inscribir_historico(
         id_alumno=alumno.id_alumno,
         id_modalidad_academica=data.id_modalidad_academica,
         id_carrera=data.id_carrera,
+        numero_titulo_provision=data.numero_titulo_provision,
         descuento_aplicado=0.0,
-        estado="inscrito",
+        estado=data.estado.value,
         fecha_inscripcion=data.fecha_inscripcion or date.today(),
         carga_historica=True,
     )
@@ -663,9 +682,11 @@ def inscripciones_por_edicion(
 
     if search:
         like = f"%{search}%"
-        query = query.join(Alumno, DetalleProgramaAlumno.id_alumno == Alumno.id_alumno).filter(
-            Alumno.nombre.ilike(like) | Alumno.apellido.ilike(like)
-            | Alumno.ci.ilike(like) | Alumno.celular.ilike(like)
+        query = query.join(Alumno, DetalleProgramaAlumno.id_alumno == Alumno.id_alumno).join(
+            Persona, Alumno.id_persona == Persona.id_persona
+        ).filter(
+            Persona.nombre.ilike(like) | Persona.apellido.ilike(like)
+            | Persona.ci.ilike(like) | Persona.celular.ilike(like)
         )
 
     total = query.count()

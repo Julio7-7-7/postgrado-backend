@@ -1,75 +1,42 @@
-from pydantic import BaseModel, ConfigDict
-from datetime import datetime, date
+from pydantic import BaseModel
 
 
-class AlumnoInfo(BaseModel):
-    id_alumno: int
+class PersonaConflictoInfo(BaseModel):
+    id_persona: int
+    ci: str | None = None
+    correo: str
+    nombre: str
+    apellido: str
+    celular: str | None = None
+    expedido: str | None = None
+    genero: str | None = None
+    es_alumno: bool = False
+    es_docente: bool = False
+    es_administrativo: bool = False
+    roles: list[str] = []
+
+
+class PersonaCombinadaResponse(BaseModel):
+    tipo: str  # alumno | docente | administrativo
+    id_persona: int
     ci: str | None = None
     pasaporte: str | None = None
-    numero_registro: str | None = None
-    expedido: str | None = None
-    nombre: str
-    apellido: str
-    correo: str
-    genero: str | None = None
-    celular: str | None = None
-    fecha_nacimiento: date | None = None
-    direccion: str | None = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class DocenteInfo(BaseModel):
-    id_docente: int
-    ci: str
-    nombre: str
-    apellido: str
-    correo: str
-    genero: str | None = None
-    celular: str | None = None
-    expedido: str | None = None
-    grado: str | None = None
-    titulo: str | None = None
-    estado: str
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class AdministrativoInfo(BaseModel):
-    id_administrativo: int
-    ci: str
-    expedido: str | None = None
-    nombre: str
-    apellido: str
     correo: str | None = None
+    nombre: str | None = None
+    apellido: str | None = None
     celular: str | None = None
     cargo: str | None = None
-    estado: str
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class RolInfo(BaseModel):
-    id_rol: int
-    nombre: str
-    descripcion: str | None = None
-
-
-class PersonaResponse(BaseModel):
-    id_usuario: int
-    email: str
-    activo: bool
-    roles: list[RolInfo]
-    alumno: AlumnoInfo | None = None
-    docente: DocenteInfo | None = None
-    administrativo: AdministrativoInfo | None = None
-    created_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
+    grado: str | None = None
+    titulo: str | None = None
+    estado: str | None = None
+    id_usuario: int | None = None
+    email_login: str | None = None
+    activo: bool | None = None
+    roles: list[str] = []
 
 
 class PaginatedPersonasResponse(BaseModel):
-    items: list[PersonaResponse]
+    items: list[PersonaCombinadaResponse]
     total: int
     page: int
     per_page: int

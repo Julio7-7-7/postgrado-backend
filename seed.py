@@ -1,5 +1,5 @@
 from database import SessionLocal
-from models import Rol, Permiso, RolesPermiso, ModalidadAcademica, Requisito, Usuario, UsuarioRol, Alumno, Docente, Administrativo, TipoPrograma, ModalidadRequisito
+from models import Rol, Permiso, RolesPermiso, ModalidadAcademica, Requisito, Usuario, UsuarioRol, Persona, Alumno, Docente, Administrativo, TipoPrograma, ModalidadRequisito
 from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
 from models.tipo_descuento_requisito import TipoDescuentoRequisito
@@ -49,17 +49,21 @@ def _crear_usuario_admin(email, password, ci, nombre, apellido):
     else:
         print("  🔄 Role ya asignado: adm_informatico (acceso total)")
 
+    persona = db.query(Persona).filter(Persona.id_usuario == usuario.id_usuario).first()
+    if not persona:
+        persona, _ = get_or_create(
+            Persona,
+            correo=email,
+            defaults={"ci": ci, "nombre": nombre, "apellido": apellido, "celular": "70000000"},
+        )
+        if not persona.id_usuario:
+            persona.id_usuario = usuario.id_usuario
+            db.commit()
+
     get_or_create(
         Administrativo,
-        id_usuario=usuario.id_usuario,
-        defaults={
-            "ci": ci,
-            "nombre": nombre,
-            "apellido": apellido,
-            "cargo": "Administrador Informático",
-            "correo": email,
-            "celular": "70000000",
-        },
+        id_persona=persona.id_persona,
+        defaults={"cargo": "Administrador Informático"},
     )
     print(f"  ✅ Perfil administrativo: {nombre} {apellido}")
 
@@ -67,6 +71,7 @@ def _crear_usuario_admin(email, password, ci, nombre, apellido):
 def seed():
     roles_data = {
         "adm_informatico": "Acceso total al sistema. Gestiona roles, usuarios y configuración.",
+        "adm_academico": "Gestiona estudiantes y docentes: registro de alumnos, inscripciones y alta/edición de docentes.",
         "adm_legal": "Gestiona programas, ediciones, módulos, docentes, contrataciones y revisión documental.",
         "adm_contable": "Registra y consulta pagos de estudiantes. Acceso limitado a alumnos.",
         "adm_director": "Aprueba informes finales, supervisa el sistema.",
@@ -115,8 +120,37 @@ def seed():
         "usuarios.gestionar",
     ]
 
+    # Corrección del tribunal: el admin informático no gestiona personas; la creación/
+    # edición/consulta de alumnos/docentes/administrativos queda para adm_academico y
+    # adm_legal. El informático solo asigna credenciales vía `usuarios.gestionar`.
+    PERMISOS_PERSONA_CRUD = {
+        "alumnos.crear", "alumnos.editar",
+        "docentes.crear", "docentes.editar",
+        "administrativos.crear", "administrativos.editar",
+    }
+    PERMISOS_PERSONA_VER = {
+        "alumnos.ver", "docentes.ver", "administrativos.ver",
+    }
+    permisos_acceso_total = [
+        p for p in permisos
+        if p not in PERMISOS_PERSONA_CRUD and p not in PERMISOS_PERSONA_VER
+    ]
+
     roles_permisos_map = {
-        "adm_informatico": permisos,
+        "adm_informatico": permisos_acceso_total,
+
+        "adm_academico": [
+            "dashboard.ver",
+            "alumnos.ver", "alumnos.crear", "alumnos.editar",
+            "docentes.ver", "docentes.crear", "docentes.editar",
+            "ediciones.ver",
+            "tipos_programa.ver",
+            "modalidades_academicas.ver",
+            "carreras.ver",
+            "requisitos.ver",
+            "tipos_descuento.ver",
+            "historial.ver",
+        ],
 
         "adm_legal": [
             "dashboard.ver",
@@ -125,6 +159,7 @@ def seed():
             "modulos.ver", "modulos.crear", "modulos.editar", "modulos.eliminar",
             "horarios.ver", "horarios.crear", "horarios.editar",
             "docentes.ver",
+            "administrativos.ver", "administrativos.crear", "administrativos.editar",
             "contrataciones.ver", "contrataciones.crear", "contrataciones.editar", "contrataciones.eliminar",
             "alumnos.ver",
             "documentos.revisar", "documentos.aprobar",
@@ -232,7 +267,7 @@ def seed():
     for nombre_rol_legacy in ("Adm Informatico",):
         rol_legacy = db.query(Rol).filter(Rol.nombre == nombre_rol_legacy).first()
         if rol_legacy:
-            for codigo in permisos:
+            for codigo in permisos_acceso_total:
                 perm = db.query(Permiso).filter(Permiso.codigo == codigo).first()
                 if not perm:
                     continue
@@ -497,52 +532,44 @@ def seed():
     else:
         print(f"  🔄 Usuario ya existe: {email}")
 
+    persona_julio, _ = get_or_create(
+        Persona,
+        ci="12345678",
+        defaults={
+            "nombre": "Julio",
+            "apellido": "Toledo",
+            "fecha_nacimiento": date(1995, 5, 15),
+            "genero": "masculino",
+            "expedido": "LP",
+            "celular": "70000000",
+            "correo": email,
+            "direccion": "Calle Ficticia 123",
+            "id_usuario": usuario.id_usuario,
+        },
+    )
+    if not persona_julio.id_usuario:
+        persona_julio.id_usuario = usuario.id_usuario
+        db.commit()
+
     roles_usuario = {
         "adm_informatico": {
             "crear_perfil": lambda usr: get_or_create(
                 Administrativo,
-                defaults={
-                    "nombre": "Julio",
-                    "apellido": "Toledo",
-                    "cargo": "Administrador Informático",
-                    "correo": email,
-                    "celular": "70000000",
-                    "id_usuario": usr.id_usuario,
-                },
-                ci="12345678",
+                id_persona=persona_julio.id_persona,
+                defaults={"cargo": "Administrador Informático"},
             )
         },
         "docente": {
             "crear_perfil": lambda usr: get_or_create(
                 Docente,
-                defaults={
-                    "nombre": "Julio",
-                    "apellido": "Toledo",
-                    "genero": "masculino",
-                    "expedido": "LP",
-                    "grado": "Lic.",
-                    "titulo": "Ingeniero de Sistemas",
-                    "celular": "70000000",
-                    "correo": email,
-                    "id_usuario": usr.id_usuario,
-                },
-                ci="12345678",
+                id_persona=persona_julio.id_persona,
+                defaults={"grado": "Lic.", "titulo": "Ingeniero de Sistemas"},
             )
         },
         "alumno": {
             "crear_perfil": lambda usr: get_or_create(
                 Alumno,
-                defaults={
-                    "nombre": "Julio",
-                    "apellido": "Toledo",
-                    "fecha_nacimiento": date(1995, 5, 15),
-                    "genero": "masculino",
-                    "celular": "70000000",
-                    "correo": email,
-                    "direccion": "Calle Ficticia 123",
-                    "id_usuario": usr.id_usuario,
-                },
-                ci="12345678",
+                id_persona=persona_julio.id_persona,
             )
         },
     }
