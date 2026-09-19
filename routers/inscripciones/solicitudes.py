@@ -107,7 +107,7 @@ def _determinar_tipo(alumno_id, id_pve_edicion, db):
         ).filter(
             DetalleProgramaAlumno.id_alumno == alumno_id,
             DetalleProgramaAlumno.estado == "retirado",
-            ProgramaVersionEdicion.estado == "finalizado",
+            ProgramaVersionEdicion.estado.notin_(["en_curso", "reprogramado"]),
         ).order_by(DetalleProgramaAlumno.id_detalle_programa_alumno.desc()).first()
         if dpa_retirado:
             return ("migracion", dpa_retirado.id_detalle_programa_alumno)
@@ -687,14 +687,16 @@ def candidatos_migracion(
         DetalleProgramaAlumno.estado.in_(["finalizado", "incorporado"])
     ).all()
 
-    retirados_en_finalizada = db.query(DetalleProgramaAlumno).join(
+    # Retirado de una edición donde ya no corresponde reincorporación (no está
+    # en_curso/reprogramado) — le queda migración como único camino.
+    retirados_no_reincorporables = db.query(DetalleProgramaAlumno).join(
         ProgramaVersionEdicion,
     ).filter(
         DetalleProgramaAlumno.estado == "retirado",
-        ProgramaVersionEdicion.estado == "finalizado",
+        ProgramaVersionEdicion.estado.notin_(["en_curso", "reprogramado"]),
     ).all()
 
-    candidatos_dpa = finalizados_o_incorporados + retirados_en_finalizada
+    candidatos_dpa = finalizados_o_incorporados + retirados_no_reincorporables
     if not candidatos_dpa:
         return []
 
@@ -734,6 +736,41 @@ def candidatos_migracion(
     alumnos = db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
     alumno_map = {a.id_alumno: a for a in alumnos}
 
+    from models.nota import Nota
+    from models.modulo import Modulo
+    from schemas.enums import clasificar_nota
+
+    dpa_ids_notas = [dpa.id_detalle_programa_alumno for dpa in por_alumno.values()]
+    notas_todas = db.query(Nota).filter(
+        Nota.id_detalle_programa_alumno.in_(dpa_ids_notas)
+    ).all() if dpa_ids_notas else []
+    dpm_ids = {n.id_detalle_programa_modulo for n in notas_todas}
+    dpms = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo.in_(dpm_ids)
+    ).all() if dpm_ids else []
+    dpm_map = {d.id_detalle_programa_modulo: d for d in dpms}
+    modulo_ids = {d.id_modulo for d in dpms}
+    modulos_map = {
+        m.id_modulo: m
+        for m in db.query(Modulo).filter(Modulo.id_modulo.in_(modulo_ids)).all()
+    } if modulo_ids else {}
+
+    notas_por_dpa: dict[int, list[dict]] = {}
+    for n in notas_todas:
+        dpm = dpm_map.get(n.id_detalle_programa_modulo)
+        if not dpm:
+            continue
+        mod = modulos_map.get(dpm.id_modulo)
+        nota_val = float(n.nota)
+        notas_por_dpa.setdefault(n.id_detalle_programa_alumno, []).append({
+            "modulo_nombre": mod.nombre_modulo if mod else f"Módulo #{dpm.id_modulo}",
+            "modulo_orden": dpm.orden,
+            "nota": nota_val,
+            "calificacion": clasificar_nota(nota_val).value,
+        })
+    for lista in notas_por_dpa.values():
+        lista.sort(key=lambda x: x["modulo_orden"])
+
     resultado = []
     for alumno_id, dpa in por_alumno.items():
         if alumno_id in con_activa or alumno_id in con_pendiente:
@@ -752,6 +789,7 @@ def candidatos_migracion(
             edicion_numero=pve.edicion if pve else None,
             edicion_anio=pve.anio if pve else None,
             edicion_semestre=pve.semestre if pve else None,
+            notas=notas_por_dpa.get(dpa.id_detalle_programa_alumno, []),
         ))
 
     resultado.sort(key=lambda r: (r.alumno_apellido or "", r.alumno_nombre or ""))
@@ -767,7 +805,9 @@ def candidatos_reincorporacion(
         ProgramaVersionEdicion,
     ).filter(
         DetalleProgramaAlumno.estado == "retirado",
-        ProgramaVersionEdicion.estado.in_(["en_curso", "programado", "reprogramado"]),
+        # Coincide con la validación real de creación (solo en_curso/reprogramado
+        # admiten reincorporación; una edición "programado" corresponde a migración).
+        ProgramaVersionEdicion.estado.in_(["en_curso", "reprogramado"]),
     ).all()
     if not dpas:
         return []
