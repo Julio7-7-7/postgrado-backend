@@ -39,6 +39,8 @@ class DocumentoSolicitudResponse(BaseModel):
     url_documento: str
     estado: str
     fecha_entrega: datetime | None = None
+    subido_por_id_usuario: int | None = None
+    subido_por: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -72,6 +74,10 @@ class SolicitudResponse(BaseModel):
     motivo_rechazo: str | None = None
     created_at: datetime
     updated_at: datetime
+    docs_completados: int = 0
+    docs_total: int = 0
+    creado_por_id_usuario: int | None = None
+    creado_por: str | None = None
     documentos: list[DocumentoSolicitudResponse] = []
     incorporacion: SolicitudIncorporacionResponse | None = None
     migracion: SolicitudMigracionResponse | None = None
@@ -100,10 +106,14 @@ class SolicitudConDetalle(BaseModel):
     dpa_estado: str | None = None
     dpa_modulo_inicio: int | None = None
     dpa_id_modulo_inicio: int | None = None
+    creado_por_id_usuario: int | None = None
+    creado_por: str | None = None
     revisado_por_id_usuario: int | None = None
     revisado_por: str | None = None
     fecha_revision: datetime | None = None
     created_at: datetime
+    docs_completados: int = 0
+    docs_total: int = 0
     documentos: list[DocumentoSolicitudResponse] = []
     incorporacion: SolicitudIncorporacionResponse | None = None
     migracion: SolicitudMigracionResponse | None = None
@@ -181,6 +191,10 @@ class CandidatoMigracion(BaseModel):
     edicion_anio: int | None = None
     edicion_semestre: int | None = None
     notas: list[NotaCandidato] = []
+    id_solicitud_en_curso: int | None = None
+    estado_solicitud_en_curso: str | None = None
+    docs_completados: int = 0
+    docs_total: int = 0
 
 
 class CandidatoReincorporacion(BaseModel):
@@ -195,3 +209,7 @@ class CandidatoReincorporacion(BaseModel):
     edicion_anio: int | None = None
     edicion_semestre: int | None = None
     edicion_estado: str = ""
+    id_solicitud_en_curso: int | None = None
+    estado_solicitud_en_curso: str | None = None
+    docs_completados: int = 0
+    docs_total: int = 0

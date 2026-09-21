@@ -45,6 +45,12 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
+# "borrador" = creada pero sin todos los documentos requeridos subidos todavía
+# (no aparece en la cola del Director). "pendiente" = completa, esperando
+# aprobación. Ambos cuentan como "activa" para deduplicar y para permitir
+# seguir gestionando documentos — solo "pendiente" habilita aprobar/rechazar.
+ESTADOS_SOLICITUD_ACTIVA = ("pendiente", "borrador")
+
 
 def _build_docs_response(documentos, db):
     req_ids = {d.id_requisito for d in documentos}
@@ -61,6 +67,8 @@ def _build_docs_response(documentos, db):
             url_documento=d.url_documento,
             estado=d.estado,
             fecha_entrega=d.fecha_entrega,
+            subido_por_id_usuario=d.subido_por_id_usuario,
+            subido_por=nombre_usuario(db, d.subido_por_id_usuario),
         )
         for d in documentos
     ]
@@ -93,6 +101,34 @@ def _crear_documentos(solicitud_id, id_tipo_solicitud, carta_url, db):
             estado="pendiente",
         )
         db.add(doc)
+
+
+def _verificar_solicitud_completa(id_solicitud: int, db: Session) -> None:
+    """Si todos los documentos requeridos ya tienen archivo, promueve la
+    solicitud de 'borrador' a 'pendiente' (recién ahí la ve el Director).
+    Si a una solicitud 'pendiente' le falta un documento (se quitó uno),
+    la regresa a 'borrador'. No toca solicitudes ya aprobadas/rechazadas.
+    Mirror de _verificar_formalizacion_automatica (contrataciones)."""
+    solicitud = db.query(Solicitud).filter(Solicitud.id_solicitud == id_solicitud).first()
+    if not solicitud or solicitud.estado not in ESTADOS_SOLICITUD_ACTIVA:
+        return
+
+    documentos = db.query(DocumentoSolicitud).filter(
+        DocumentoSolicitud.id_solicitud == id_solicitud
+    ).all()
+    completa = bool(documentos) and all(d.url_documento for d in documentos)
+
+    nuevo_estado = "pendiente" if completa else "borrador"
+    if solicitud.estado != nuevo_estado:
+        solicitud.estado = nuevo_estado
+        db.commit()
+
+
+def _raise_solicitud_duplicada(mensaje: str, id_solicitud_existente: int):
+    raise HTTPException(
+        status_code=400,
+        detail={"mensaje": mensaje, "id_solicitud_existente": id_solicitud_existente},
+    )
 
 
 def _dpa_ids_ya_migrados(ids, db) -> set:
@@ -210,6 +246,9 @@ def _load_con_detalle(solicitudes, db):
         pv = pve.programa_version if pve else None
         prog = pv.programa if pv else None
 
+        docs_total = len(s.documentos)
+        docs_completados = sum(1 for d in s.documentos if d.url_documento)
+
         items.append(SolicitudConDetalle(
             id_solicitud=s.id_solicitud,
             id_tipo_solicitud=s.id_tipo_solicitud,
@@ -231,10 +270,14 @@ def _load_con_detalle(solicitudes, db):
             dpa_estado=dpa.estado if dpa else None,
             dpa_modulo_inicio=dpa.modulo_inicio if dpa else None,
             dpa_id_modulo_inicio=dpa.id_modulo_inicio if dpa else None,
+            creado_por_id_usuario=s.creado_por_id_usuario,
+            creado_por=nombre_usuario(db, s.creado_por_id_usuario),
             revisado_por_id_usuario=s.revisado_por_id_usuario,
             revisado_por=nombre_usuario(db, s.revisado_por_id_usuario),
             fecha_revision=s.fecha_revision,
             created_at=s.created_at,
+            docs_completados=docs_completados,
+            docs_total=docs_total,
             documentos=_build_docs_response(s.documentos, db),
             incorporacion=SolicitudIncorporacionResponse.model_validate(s.incorporacion) if s.incorporacion else None,
             migracion=SolicitudMigracionResponse.model_validate(s.migracion) if s.migracion else None,
@@ -289,30 +332,30 @@ def solicitar(
                 detail="Ya tenés una inscripción activa en otra edición de este programa"
             )
 
-        pendiente = db.query(Solicitud).join(TipoSolicitud).join(
+        activa = db.query(Solicitud).join(TipoSolicitud).join(
             SolicitudIncorporacion
         ).filter(
             Solicitud.id_alumno == alumno_id,
             TipoSolicitud.codigo == "incorporacion",
-            Solicitud.estado == "pendiente",
+            Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
             SolicitudIncorporacion.id_programa_version_edicion == data.id_programa_version_edicion,
         ).first()
-        if pendiente:
-            raise HTTPException(
-                status_code=400,
-                detail="Ya tenés una solicitud de incorporación pendiente para esta edición"
+        if activa:
+            _raise_solicitud_duplicada(
+                "Ya tenés una solicitud de incorporación en curso para esta edición",
+                activa.id_solicitud,
             )
 
     elif tipo_codigo == "migracion":
-        pendiente = db.query(Solicitud).join(TipoSolicitud).filter(
+        activa = db.query(Solicitud).join(TipoSolicitud).filter(
             Solicitud.id_alumno == alumno_id,
             TipoSolicitud.codigo == "migracion",
-            Solicitud.estado == "pendiente",
+            Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
         ).first()
-        if pendiente:
-            raise HTTPException(
-                status_code=400,
-                detail="Ya tenés una solicitud de migración pendiente"
+        if activa:
+            _raise_solicitud_duplicada(
+                "Ya tenés una solicitud de migración en curso",
+                activa.id_solicitud,
             )
 
         activas = db.query(DetalleProgramaAlumno).filter(
@@ -356,15 +399,15 @@ def solicitar(
                 detail="La edición ya no está activa. Solicitá migración en su lugar."
             )
 
-        pendiente = db.query(Solicitud).join(TipoSolicitud).filter(
+        activa = db.query(Solicitud).join(TipoSolicitud).filter(
             Solicitud.id_detalle_origen == id_origen,
             TipoSolicitud.codigo == "reincorporacion",
-            Solicitud.estado == "pendiente",
+            Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
         ).first()
-        if pendiente:
-            raise HTTPException(
-                status_code=400,
-                detail="Ya tenés una solicitud de reincorporación pendiente para esta inscripción"
+        if activa:
+            _raise_solicitud_duplicada(
+                "Ya tenés una solicitud de reincorporación en curso para esta inscripción",
+                activa.id_solicitud,
             )
 
     carta_url = guardar_documento_base64(data.url_documento, "solicitudes") if data.url_documento else ""
@@ -378,7 +421,7 @@ def solicitar(
         id_tipo_solicitud=tipo.id_tipo_solicitud,
         id_alumno=alumno_id,
         id_detalle_origen=id_origen,
-        estado="pendiente",
+        estado="borrador",
         motivo=data.motivo,
     )
     db.add(solicitud)
@@ -396,6 +439,7 @@ def solicitar(
 
     _crear_documentos(solicitud.id_solicitud, tipo.id_tipo_solicitud, carta_url, db)
     db.commit()
+    _verificar_solicitud_completa(solicitud.id_solicitud, db)
     db.refresh(solicitud)
 
     return SolicitudResponse(
@@ -409,6 +453,8 @@ def solicitar(
         motivo_rechazo=solicitud.motivo_rechazo,
         created_at=solicitud.created_at,
         updated_at=solicitud.updated_at,
+        docs_completados=sum(1 for d in solicitud.documentos if d.url_documento),
+        docs_total=len(solicitud.documentos),
         documentos=_build_docs_response(solicitud.documentos, db),
         incorporacion=SolicitudIncorporacionResponse.model_validate(solicitud.incorporacion) if solicitud.incorporacion else None,
         migracion=SolicitudMigracionResponse.model_validate(solicitud.migracion) if solicitud.migracion else None,
@@ -444,13 +490,16 @@ def crear_admin(
     tipo_codigo, id_origen = _determinar_tipo(data.id_alumno, data.id_programa_version_edicion, db)
 
     if tipo_codigo == "migracion":
-        pendiente = db.query(Solicitud).join(TipoSolicitud).filter(
+        activa = db.query(Solicitud).join(TipoSolicitud).filter(
             Solicitud.id_alumno == data.id_alumno,
             TipoSolicitud.codigo == "migracion",
-            Solicitud.estado == "pendiente",
+            Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
         ).first()
-        if pendiente:
-            raise HTTPException(status_code=400, detail="El alumno ya tiene una solicitud de migración pendiente")
+        if activa:
+            _raise_solicitud_duplicada(
+                "El alumno ya tiene una solicitud de migración en curso",
+                activa.id_solicitud,
+            )
 
         activas = db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_alumno == data.id_alumno,
@@ -476,13 +525,15 @@ def crear_admin(
             id_tipo_solicitud=tipo.id_tipo_solicitud,
             id_alumno=data.id_alumno,
             id_detalle_origen=id_origen,
-            estado="pendiente",
+            estado="borrador",
             motivo=data.motivo or "Migración iniciada desde administración",
+            creado_por_id_usuario=current_user.id_usuario,
         )
         db.add(solicitud)
         db.flush()
         _crear_documentos(solicitud.id_solicitud, tipo.id_tipo_solicitud, "", db)
         db.commit()
+        _verificar_solicitud_completa(solicitud.id_solicitud, db)
         db.refresh(solicitud)
 
         return SolicitudConDetalle(
@@ -503,6 +554,8 @@ def crear_admin(
             alumno_nombre=alumno.nombre,
             alumno_apellido=alumno.apellido,
             alumno_ci=alumno.ci,
+            creado_por_id_usuario=solicitud.creado_por_id_usuario,
+            creado_por=nombre_usuario(db, solicitud.creado_por_id_usuario),
         )
 
     if tipo_codigo == "reincorporacion":
@@ -526,15 +579,15 @@ def crear_admin(
                 detail="La edición ya no está activa. Corresponde una migración en su lugar."
             )
 
-        pendiente = db.query(Solicitud).join(TipoSolicitud).filter(
+        activa = db.query(Solicitud).join(TipoSolicitud).filter(
             Solicitud.id_detalle_origen == id_origen,
             TipoSolicitud.codigo == "reincorporacion",
-            Solicitud.estado == "pendiente",
+            Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
         ).first()
-        if pendiente:
-            raise HTTPException(
-                status_code=400,
-                detail="Ya existe una solicitud de reincorporación pendiente para esta inscripción"
+        if activa:
+            _raise_solicitud_duplicada(
+                "Ya existe una solicitud de reincorporación en curso para esta inscripción",
+                activa.id_solicitud,
             )
 
         tipo = db.query(TipoSolicitud).filter(TipoSolicitud.codigo == "reincorporacion").first()
@@ -545,13 +598,15 @@ def crear_admin(
             id_tipo_solicitud=tipo.id_tipo_solicitud,
             id_alumno=data.id_alumno,
             id_detalle_origen=id_origen,
-            estado="pendiente",
+            estado="borrador",
             motivo=data.motivo or "Reincorporación iniciada desde administración",
+            creado_por_id_usuario=current_user.id_usuario,
         )
         db.add(solicitud)
         db.flush()
         _crear_documentos(solicitud.id_solicitud, tipo.id_tipo_solicitud, "", db)
         db.commit()
+        _verificar_solicitud_completa(solicitud.id_solicitud, db)
         db.refresh(solicitud)
 
         return SolicitudConDetalle(
@@ -572,6 +627,8 @@ def crear_admin(
             alumno_nombre=alumno.nombre,
             alumno_apellido=alumno.apellido,
             alumno_ci=alumno.ci,
+            creado_por_id_usuario=solicitud.creado_por_id_usuario,
+            creado_por=nombre_usuario(db, solicitud.creado_por_id_usuario),
         )
 
     # tipo_codigo == "incorporacion"
@@ -665,6 +722,20 @@ def crear_admin(
     if existente_misma_edicion:
         raise HTTPException(status_code=400, detail="El alumno ya tiene una inscripción en esta edición")
 
+    activa = db.query(Solicitud).join(TipoSolicitud).join(
+        SolicitudIncorporacion
+    ).filter(
+        Solicitud.id_alumno == data.id_alumno,
+        TipoSolicitud.codigo == "incorporacion",
+        Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
+        SolicitudIncorporacion.id_programa_version_edicion == data.id_programa_version_edicion,
+    ).first()
+    if activa:
+        _raise_solicitud_duplicada(
+            "El alumno ya tiene una solicitud de incorporación en curso para esta edición",
+            activa.id_solicitud,
+        )
+
     tipo = db.query(TipoSolicitud).filter(TipoSolicitud.codigo == "incorporacion").first()
     if not tipo:
         raise HTTPException(status_code=400, detail="Tipo de solicitud 'incorporacion' no encontrado en el sistema")
@@ -672,8 +743,9 @@ def crear_admin(
     solicitud = Solicitud(
         id_tipo_solicitud=tipo.id_tipo_solicitud,
         id_alumno=data.id_alumno,
-        estado="pendiente",
+        estado="borrador",
         motivo=data.motivo or "Incorporación directa desde administración",
+        creado_por_id_usuario=current_user.id_usuario,
     )
     db.add(solicitud)
     db.flush()
@@ -691,6 +763,7 @@ def crear_admin(
     _crear_documentos(solicitud.id_solicitud, tipo.id_tipo_solicitud, "", db)
 
     db.commit()
+    _verificar_solicitud_completa(solicitud.id_solicitud, db)
     db.refresh(solicitud)
 
     return SolicitudConDetalle(
@@ -711,6 +784,8 @@ def crear_admin(
         alumno_nombre=alumno.nombre,
         alumno_apellido=alumno.apellido,
         alumno_ci=alumno.ci,
+        creado_por_id_usuario=solicitud.creado_por_id_usuario,
+        creado_por=nombre_usuario(db, solicitud.creado_por_id_usuario),
     )
 
 
@@ -769,13 +844,14 @@ def candidatos_migracion(
             continue
         con_activa.add(a.id_alumno)
 
-    con_pendiente = {
-        row[0] for row in db.query(Solicitud.id_alumno).join(TipoSolicitud).filter(
-            Solicitud.id_alumno.in_(alumno_ids),
-            TipoSolicitud.codigo == "migracion",
-            Solicitud.estado == "pendiente",
-        ).all()
-    }
+    solicitudes_en_curso = db.query(Solicitud).join(TipoSolicitud).options(
+        joinedload(Solicitud.documentos)
+    ).filter(
+        Solicitud.id_alumno.in_(alumno_ids),
+        TipoSolicitud.codigo == "migracion",
+        Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
+    ).all()
+    en_curso_map = {s.id_alumno: s for s in solicitudes_en_curso}
 
     pve_ids = {dpa.id_programa_version_edicion for dpa in por_alumno.values()}
     pves = db.query(ProgramaVersionEdicion).options(
@@ -823,8 +899,9 @@ def candidatos_migracion(
 
     resultado = []
     for alumno_id, dpa in por_alumno.items():
-        if alumno_id in con_activa or alumno_id in con_pendiente:
+        if alumno_id in con_activa:
             continue
+        solicitud_en_curso = en_curso_map.get(alumno_id)
         alumno = alumno_map.get(alumno_id)
         pve = pve_map.get(dpa.id_programa_version_edicion)
         pv = pve.programa_version if pve else None
@@ -835,6 +912,10 @@ def candidatos_migracion(
             alumno_ci=alumno.ci if alumno else None,
             id_detalle_programa_alumno=dpa.id_detalle_programa_alumno,
             dpa_estado=dpa.estado,
+            id_solicitud_en_curso=solicitud_en_curso.id_solicitud if solicitud_en_curso else None,
+            estado_solicitud_en_curso=solicitud_en_curso.estado if solicitud_en_curso else None,
+            docs_completados=sum(1 for d in solicitud_en_curso.documentos if d.url_documento) if solicitud_en_curso else 0,
+            docs_total=len(solicitud_en_curso.documentos) if solicitud_en_curso else 0,
             programa_nombre=pv.programa.nombre_programa if pv else None,
             edicion_numero=pve.edicion if pve else None,
             edicion_anio=pve.anio if pve else None,
@@ -863,13 +944,14 @@ def candidatos_reincorporacion(
         return []
 
     dpa_ids = [d.id_detalle_programa_alumno for d in dpas]
-    con_pendiente = {
-        row[0] for row in db.query(Solicitud.id_detalle_origen).join(TipoSolicitud).filter(
-            Solicitud.id_detalle_origen.in_(dpa_ids),
-            TipoSolicitud.codigo == "reincorporacion",
-            Solicitud.estado == "pendiente",
-        ).all()
-    }
+    solicitudes_en_curso = db.query(Solicitud).join(TipoSolicitud).options(
+        joinedload(Solicitud.documentos)
+    ).filter(
+        Solicitud.id_detalle_origen.in_(dpa_ids),
+        TipoSolicitud.codigo == "reincorporacion",
+        Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
+    ).all()
+    en_curso_map = {s.id_detalle_origen: s for s in solicitudes_en_curso}
 
     alumno_ids = {d.id_alumno for d in dpas}
     alumnos = db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
@@ -883,8 +965,7 @@ def candidatos_reincorporacion(
 
     resultado = []
     for dpa in dpas:
-        if dpa.id_detalle_programa_alumno in con_pendiente:
-            continue
+        solicitud_en_curso = en_curso_map.get(dpa.id_detalle_programa_alumno)
         alumno = alumno_map.get(dpa.id_alumno)
         pve = pve_map.get(dpa.id_programa_version_edicion)
         pv = pve.programa_version if pve else None
@@ -895,6 +976,10 @@ def candidatos_reincorporacion(
             alumno_ci=alumno.ci if alumno else None,
             id_detalle_programa_alumno=dpa.id_detalle_programa_alumno,
             id_programa_version_edicion=dpa.id_programa_version_edicion,
+            id_solicitud_en_curso=solicitud_en_curso.id_solicitud if solicitud_en_curso else None,
+            estado_solicitud_en_curso=solicitud_en_curso.estado if solicitud_en_curso else None,
+            docs_completados=sum(1 for d in solicitud_en_curso.documentos if d.url_documento) if solicitud_en_curso else 0,
+            docs_total=len(solicitud_en_curso.documentos) if solicitud_en_curso else 0,
             programa_nombre=pv.programa.nombre_programa if pv else None,
             edicion_numero=pve.edicion if pve else None,
             edicion_anio=pve.anio if pve else None,
@@ -952,13 +1037,13 @@ def puede_migrar(
     if any(a.id_detalle_programa_alumno not in ya_migradas for a in activas):
         return {"puede": False, "motivo": "Ya tenés una inscripción activa en otra edición de este programa"}
 
-    solicitud_pendiente = db.query(Solicitud).join(TipoSolicitud).filter(
+    solicitud_activa = db.query(Solicitud).join(TipoSolicitud).filter(
         Solicitud.id_alumno == current_user.id_profile,
         TipoSolicitud.codigo == "migracion",
-        Solicitud.estado == "pendiente",
+        Solicitud.estado.in_(ESTADOS_SOLICITUD_ACTIVA),
     ).first()
-    if solicitud_pendiente:
-        return {"puede": False, "motivo": "Ya tenés una solicitud de migración pendiente"}
+    if solicitud_activa:
+        return {"puede": False, "motivo": "Ya tenés una solicitud de migración en curso"}
 
     return {"puede": True, "motivo": None}
 
@@ -969,6 +1054,8 @@ def listar(
     per_page: int = Query(20, ge=1, le=100),
     estado: str | None = None,
     tipo: str | None = None,
+    creado_por_mi: bool = False,
+    id_edicion: int | None = None,
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("alumnos.ver")),
 ):
@@ -982,6 +1069,12 @@ def listar(
         query = query.filter(Solicitud.estado == estado)
     if tipo:
         query = query.join(TipoSolicitud).filter(TipoSolicitud.codigo == tipo)
+    if creado_por_mi:
+        query = query.filter(Solicitud.creado_por_id_usuario == current_user.id_usuario)
+    if id_edicion:
+        query = query.join(
+            SolicitudIncorporacion, SolicitudIncorporacion.id_solicitud == Solicitud.id_solicitud
+        ).filter(SolicitudIncorporacion.id_programa_version_edicion == id_edicion)
 
     offset = (page - 1) * per_page
     solicitudes = query.order_by(Solicitud.id_solicitud.desc()).offset(offset).limit(per_page).all()
@@ -1019,6 +1112,8 @@ def mis_solicitudes(
 
     result = []
     for s in solicitudes:
+        docs_total = len(s.documentos)
+        docs_completados = sum(1 for d in s.documentos if d.url_documento)
         result.append(SolicitudResponse(
             id_solicitud=s.id_solicitud,
             id_tipo_solicitud=s.id_tipo_solicitud,
@@ -1030,6 +1125,10 @@ def mis_solicitudes(
             motivo_rechazo=s.motivo_rechazo,
             created_at=s.created_at,
             updated_at=s.updated_at,
+            docs_completados=docs_completados,
+            docs_total=docs_total,
+            creado_por_id_usuario=s.creado_por_id_usuario,
+            creado_por=nombre_usuario(db, s.creado_por_id_usuario),
             documentos=_build_docs_response(s.documentos, db),
             incorporacion=SolicitudIncorporacionResponse.model_validate(s.incorporacion) if s.incorporacion else None,
             migracion=SolicitudMigracionResponse.model_validate(s.migracion) if s.migracion else None,
@@ -1439,8 +1538,8 @@ def subir_documento(
     if not solicitud:
         raise HTTPException(status_code=404, detail="Solicitud no encontrada")
 
-    if solicitud.estado != "pendiente":
-        raise HTTPException(status_code=400, detail="Solo se pueden subir documentos a solicitudes pendientes")
+    if solicitud.estado not in ESTADOS_SOLICITUD_ACTIVA:
+        raise HTTPException(status_code=400, detail="Solo se pueden subir documentos a solicitudes en curso")
 
     if not es_admin and solicitud.id_alumno != current_user.id_profile:
         raise HTTPException(status_code=403, detail="Esta solicitud no te pertenece")
@@ -1457,7 +1556,9 @@ def subir_documento(
     doc.url_documento = url
     doc.estado = "entregado"
     doc.fecha_entrega = date.today()
+    doc.subido_por_id_usuario = current_user.id_usuario
     db.commit()
+    _verificar_solicitud_completa(solicitud.id_solicitud, db)
     db.refresh(solicitud)
 
     tipo_codigo = db.query(TipoSolicitud.codigo).filter(
@@ -1475,6 +1576,8 @@ def subir_documento(
         motivo_rechazo=solicitud.motivo_rechazo,
         created_at=solicitud.created_at,
         updated_at=solicitud.updated_at,
+        docs_completados=sum(1 for d in solicitud.documentos if d.url_documento),
+        docs_total=len(solicitud.documentos),
         documentos=_build_docs_response(solicitud.documentos, db),
         incorporacion=SolicitudIncorporacionResponse.model_validate(solicitud.incorporacion) if solicitud.incorporacion else None,
         migracion=SolicitudMigracionResponse.model_validate(solicitud.migracion) if solicitud.migracion else None,
@@ -1486,8 +1589,14 @@ def quitar_documento(
     id_solicitud: int,
     id_doc: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(get_current_user),
 ):
+    es_admin = any(p.codigo == "alumnos.editar" for p in current_user.permisos)
+    es_alumno = current_user.profile_type == "alumno" and current_user.id_profile
+
+    if not es_admin and not es_alumno:
+        raise HTTPException(status_code=400, detail="No tienes permiso para quitar documentos")
+
     solicitud = db.query(Solicitud).options(
         joinedload(Solicitud.documentos),
         joinedload(Solicitud.incorporacion),
@@ -1498,17 +1607,22 @@ def quitar_documento(
     if not solicitud:
         raise HTTPException(status_code=404, detail="Solicitud no encontrada")
 
-    if solicitud.estado != "pendiente":
-        raise HTTPException(status_code=400, detail="Solo se pueden modificar documentos de solicitudes pendientes")
+    if solicitud.estado not in ESTADOS_SOLICITUD_ACTIVA:
+        raise HTTPException(status_code=400, detail="Solo se pueden modificar documentos de solicitudes en curso")
+
+    if not es_admin and solicitud.id_alumno != current_user.id_profile:
+        raise HTTPException(status_code=403, detail="Esta solicitud no te pertenece")
 
     doc = next((d for d in solicitud.documentos if d.id_solicitud_documento == id_doc), None)
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado en esta solicitud")
 
-    doc.url_documento = None
+    doc.url_documento = ""
     doc.estado = "pendiente"
     doc.fecha_entrega = None
+    doc.subido_por_id_usuario = None
     db.commit()
+    _verificar_solicitud_completa(solicitud.id_solicitud, db)
     db.refresh(solicitud)
 
     tipo_codigo = db.query(TipoSolicitud.codigo).filter(
@@ -1526,6 +1640,8 @@ def quitar_documento(
         motivo_rechazo=solicitud.motivo_rechazo,
         created_at=solicitud.created_at,
         updated_at=solicitud.updated_at,
+        docs_completados=sum(1 for d in solicitud.documentos if d.url_documento),
+        docs_total=len(solicitud.documentos),
         documentos=_build_docs_response(solicitud.documentos, db),
         incorporacion=SolicitudIncorporacionResponse.model_validate(solicitud.incorporacion) if solicitud.incorporacion else None,
         migracion=SolicitudMigracionResponse.model_validate(solicitud.migracion) if solicitud.migracion else None,

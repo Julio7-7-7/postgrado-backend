@@ -16,6 +16,7 @@ from models.control_documentacion import ControlDocumentacion
 from models.requisito import Requisito
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
+from models.persona import Persona
 from routers._utils import nombre_usuario
 from schemas.programa_version_edicion import (
     ProgramaVersionEdicionCreate,
@@ -243,6 +244,69 @@ def listar_activas(db: Session = Depends(get_db)):
     ).order_by(ProgramaVersionEdicion.fecha_inicio.asc().nullslast()).all()
 
 
+@router.get("/buscar-postulantes")
+def buscar_postulantes(
+    q: str = Query("", max_length=100),
+    limit: int = Query(20, ge=1, le=50),
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("alumnos.ver")),
+):
+    """Búsqueda global por apellido/nombre/CI sobre inscripciones activas, para
+    encontrar rápido la inscripción de un alumno que cursa varias cosas en la
+    unidad — cada hit trae el contexto de programa/edición + su fila completa
+    de control de documentación, lista para abrir el diálogo de revisión."""
+    if not q or len(q.strip()) < 2:
+        return []
+
+    like = f"%{q.strip()}%"
+    detalles = (
+        db.query(DetalleProgramaAlumno)
+        .join(Alumno, DetalleProgramaAlumno.id_alumno == Alumno.id_alumno)
+        .join(Persona, Alumno.id_persona == Persona.id_persona)
+        .join(ProgramaVersionEdicion, DetalleProgramaAlumno.id_programa_version_edicion == ProgramaVersionEdicion.id_programa_version_edicion)
+        .filter(ProgramaVersionEdicion.estado != "finalizado")
+        .filter(DetalleProgramaAlumno.estado != "retirado")
+        .filter(
+            Persona.nombre.ilike(like)
+            | Persona.apellido.ilike(like)
+            | Persona.ci.ilike(like)
+        )
+        .order_by(Persona.apellido, Persona.nombre)
+        .limit(limit)
+        .all()
+    )
+
+    if not detalles:
+        return []
+
+    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map = _mapas_postulantes(db, detalles)
+
+    pve_ids = {d.id_programa_version_edicion for d in detalles}
+    ediciones = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.id_programa_version_edicion.in_(pve_ids)
+    ).all()
+    edicion_por_id = {e.id_programa_version_edicion: e for e in ediciones}
+
+    resultado = []
+    for detalle in detalles:
+        fila = _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map)
+        e = edicion_por_id.get(detalle.id_programa_version_edicion)
+        pv = e.programa_version if e else None
+        programa = pv.programa if pv else None
+        resultado.append({
+            **fila,
+            "id_programa_version_edicion": detalle.id_programa_version_edicion,
+            "programa": programa.nombre_programa if programa else "Programa",
+            "tipo_programa": programa.tipo_programa.nombre if programa and programa.tipo_programa else "",
+            "edicion_numero": e.edicion if e else None,
+            "edicion_anio": e.anio if e else None,
+            "edicion_semestre": e.semestre if e else None,
+            "edicion_estado": e.estado if e else None,
+        })
+
+    return resultado
+
+
 @router.get("/{id}", response_model=ProgramaVersionEdicionResponse)
 def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("ediciones.ver"))):
     pve = query_base(db).filter(
@@ -305,21 +369,65 @@ def editar(id: int, data: ProgramaVersionEdicionUpdate, db: Session = Depends(ge
     return pve
 
 
-@router.get("/{id}/postulantes")
-def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("alumnos.ver"))):
-    pve = db.query(ProgramaVersionEdicion).filter(
-        ProgramaVersionEdicion.id_programa_version_edicion == id
-    ).first()
-    if not pve:
-        raise HTTPException(status_code=404, detail="Edición no encontrada")
+def _serializar_postulante(
+    db: Session,
+    detalle: DetalleProgramaAlumno,
+    alumnos_map: dict,
+    modalidades_map: dict,
+    carreras_map: dict,
+    controles_por_detalle: dict,
+    requisitos_map: dict,
+) -> dict:
+    alumno = alumnos_map.get(detalle.id_alumno)
+    modalidad = modalidades_map.get(detalle.id_modalidad_academica)
+    controles = controles_por_detalle.get(detalle.id_detalle_programa_alumno, [])
 
-    detalles = db.query(DetalleProgramaAlumno).filter(
-        DetalleProgramaAlumno.id_programa_version_edicion == id
-    ).all()
+    total_docs = len(controles)
+    docs_ok = sum(1 for c in controles if c.estado in ("aceptado",))
 
-    if not detalles:
-        return []
+    control_data = []
+    for c in controles:
+        requisito = requisitos_map.get(c.id_requisito)
+        control_data.append({
+            "id_control_documentacion": c.id_control_documentacion,
+            "id_requisito": c.id_requisito,
+            "estado": c.estado,
+            "obligatorio": c.obligatorio,
+            "url_documento": c.url_documento,
+            "fecha_entrega": str(c.fecha_entrega) if c.fecha_entrega else None,
+            "fecha_revision": str(c.fecha_revision) if c.fecha_revision else None,
+            "revisado_por_id_usuario": c.revisado_por_id_usuario,
+            "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
+            "observaciones": c.observaciones,
+            "requisito_nombre": requisito.nombre if requisito else f"Requisito #{c.id_requisito}",
+        })
 
+    return {
+        "id_detalle_programa_alumno": detalle.id_detalle_programa_alumno,
+        "id_modalidad_academica": detalle.id_modalidad_academica,
+        "nombre_modalidad": modalidad.nombre_modalidad if modalidad else "N/A",
+        "id_carrera": detalle.id_carrera,
+        "carrera": (carreras_map.get(detalle.id_carrera).nombre
+                    if detalle.id_carrera and detalle.id_carrera in carreras_map else None),
+        "estado": detalle.estado,
+        "fecha_inscripcion": str(detalle.fecha_inscripcion) if detalle.fecha_inscripcion else None,
+        "descuento_aplicado": float(detalle.descuento_aplicado) if detalle.descuento_aplicado else 0,
+        "numero_formulario_descuento": detalle.numero_formulario_descuento,
+        "modulo_inicio": detalle.modulo_inicio,
+        "alumno": {
+            "id_alumno": alumno.id_alumno if alumno else None,
+            "nombre": alumno.nombre if alumno else "N/A",
+            "apellido": alumno.apellido if alumno else "N/A",
+            "ci": alumno.ci if alumno else None,
+            "correo": alumno.correo if alumno else None,
+        } if alumno else None,
+        "control_documentacion": control_data,
+        "docs_completados": docs_ok,
+        "docs_total": total_docs,
+    }
+
+
+def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tuple[dict, dict, dict, dict, dict]:
     alumno_ids = {d.id_alumno for d in detalles}
     modalidad_ids = {d.id_modalidad_academica for d in detalles}
     carrera_ids = {d.id_carrera for d in detalles if d.id_carrera}
@@ -357,54 +465,27 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
         for r in db.query(Requisito).filter(Requisito.id_requisito.in_(requisito_ids)).all()
     } if requisito_ids else {}
 
-    resultado = []
-    for detalle in detalles:
-        alumno = alumnos_map.get(detalle.id_alumno)
-        modalidad = modalidades_map.get(detalle.id_modalidad_academica)
-        controles = controles_por_detalle.get(detalle.id_detalle_programa_alumno, [])
+    return alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map
 
-        total_docs = len(controles)
-        docs_ok = sum(1 for c in controles if c.estado in ("aceptado",))
 
-        control_data = []
-        for c in controles:
-            requisito = requisitos_map.get(c.id_requisito)
-            control_data.append({
-                "id_control_documentacion": c.id_control_documentacion,
-                "id_requisito": c.id_requisito,
-                "estado": c.estado,
-                "obligatorio": c.obligatorio,
-                "url_documento": c.url_documento,
-                "fecha_entrega": str(c.fecha_entrega) if c.fecha_entrega else None,
-                "fecha_revision": str(c.fecha_revision) if c.fecha_revision else None,
-                "revisado_por_id_usuario": c.revisado_por_id_usuario,
-                "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
-                "observaciones": c.observaciones,
-                "requisito_nombre": requisito.nombre if requisito else f"Requisito #{c.id_requisito}",
-            })
+@router.get("/{id}/postulantes")
+def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("alumnos.ver"))):
+    pve = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.id_programa_version_edicion == id
+    ).first()
+    if not pve:
+        raise HTTPException(status_code=404, detail="Edición no encontrada")
 
-        resultado.append({
-            "id_detalle_programa_alumno": detalle.id_detalle_programa_alumno,
-            "id_modalidad_academica": detalle.id_modalidad_academica,
-            "nombre_modalidad": modalidad.nombre_modalidad if modalidad else "N/A",
-            "id_carrera": detalle.id_carrera,
-            "carrera": (carreras_map.get(detalle.id_carrera).nombre
-                        if detalle.id_carrera and detalle.id_carrera in carreras_map else None),
-            "estado": detalle.estado,
-            "fecha_inscripcion": str(detalle.fecha_inscripcion) if detalle.fecha_inscripcion else None,
-            "descuento_aplicado": float(detalle.descuento_aplicado) if detalle.descuento_aplicado else 0,
-            "numero_formulario_descuento": detalle.numero_formulario_descuento,
-            "modulo_inicio": detalle.modulo_inicio,
-            "alumno": {
-                "id_alumno": alumno.id_alumno if alumno else None,
-                "nombre": alumno.nombre if alumno else "N/A",
-                "apellido": alumno.apellido if alumno else "N/A",
-                "ci": alumno.ci if alumno else None,
-                "correo": alumno.correo if alumno else None,
-            } if alumno else None,
-            "control_documentacion": control_data,
-            "docs_completados": docs_ok,
-            "docs_total": total_docs,
-        })
+    detalles = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion == id
+    ).all()
 
-    return resultado
+    if not detalles:
+        return []
+
+    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map = _mapas_postulantes(db, detalles)
+
+    return [
+        _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map)
+        for detalle in detalles
+    ]
