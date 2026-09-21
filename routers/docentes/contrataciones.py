@@ -165,6 +165,9 @@ def listar(
     estado: str | None = None,
     q: str | None = None,
     programa_id: int | None = None,
+    id_programa_version: int | None = None,
+    id_programa_version_edicion: int | None = None,
+    anio: int | None = None,
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("contrataciones.ver")),
 ):
@@ -185,15 +188,23 @@ def listar(
                     Persona.apellido.ilike(f"%{q}%"),
                 )
             )
-        if programa_id:
-            from models.modulo import Modulo
+        if programa_id or id_programa_version or id_programa_version_edicion or anio:
             query = (
                 query
                 .join(ContratacionDocente.detalle_modulo)
                 .join(DetalleProgramaModulo.programa_version_edicion)
                 .join(ProgramaVersionEdicion.programa_version)
-                .filter(ProgramaVersion.id_programa == programa_id)
             )
+            if programa_id:
+                query = query.filter(ProgramaVersion.id_programa == programa_id)
+            if id_programa_version:
+                query = query.filter(ProgramaVersion.id_programa_version == id_programa_version)
+            if id_programa_version_edicion:
+                query = query.filter(
+                    ProgramaVersionEdicion.id_programa_version_edicion == id_programa_version_edicion
+                )
+            if anio:
+                query = query.filter(ProgramaVersionEdicion.anio == anio)
         return query.all()
     except Exception as e:
         logger.error(f"Error en listar contrataciones: {e}")
