@@ -37,6 +37,12 @@ class ContratacionDocenteResponse(ContratacionDocenteBase):
     programa_nombre: str = ""
     modulo_sigla: str = ""
     modulo_nombre: str = ""
+    id_programa_version: int = 0
+    version: int = 0
+    id_programa_version_edicion: int = 0
+    edicion: int = 0
+    anio: int = 0
+    semestre: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -56,9 +62,15 @@ class ContratacionDocenteResponse(ContratacionDocenteBase):
                 object.__setattr__(data, 'modulo_nombre', modulo.nombre_modulo or "")
             pve = getattr(data.detalle_modulo, 'programa_version_edicion', None)
             if pve:
+                object.__setattr__(data, 'id_programa_version_edicion', pve.id_programa_version_edicion or 0)
+                object.__setattr__(data, 'edicion', pve.edicion or 0)
+                object.__setattr__(data, 'anio', pve.anio or 0)
+                object.__setattr__(data, 'semestre', pve.semestre or 0)
                 pv = getattr(pve, 'programa_version', None)
                 if pv:
                     object.__setattr__(data, 'id_programa', pv.id_programa or 0)
+                    object.__setattr__(data, 'id_programa_version', pv.id_programa_version or 0)
+                    object.__setattr__(data, 'version', pv.version or 0)
                     prog = getattr(pv, 'programa', None)
                     if prog:
                         object.__setattr__(data, 'programa_nombre', prog.nombre_programa or "")
