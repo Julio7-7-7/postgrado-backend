@@ -4,7 +4,7 @@ from database import get_db
 from models.rol import Rol
 from models.permiso import Permiso
 from models.roles_permiso import RolesPermiso
-from schemas.admin import RolCreate, RolUpdate, RolResponse, PermisoResponse, BatchAsignacionesRequest
+from schemas.admin import RolCreate, RolUpdate, RolResponse, RolCambiarEstado, PermisoResponse, BatchAsignacionesRequest
 from dependencies import get_current_user, require_permiso
 from schemas.auth import UserResponse
 
@@ -36,6 +36,7 @@ def listar_roles(
             id_rol=r.id_rol,
             nombre=r.nombre,
             descripcion=r.descripcion,
+            estado=r.estado,
             created_at=r.created_at,
             updated_at=r.updated_at,
             permisos=[PermisoResponse.model_validate(p) for p in permisos_por_rol.get(r.id_rol, [])],
@@ -63,6 +64,7 @@ def obtener_rol(
         id_rol=rol.id_rol,
         nombre=rol.nombre,
         descripcion=rol.descripcion,
+        estado=rol.estado,
         created_at=rol.created_at,
         updated_at=rol.updated_at,
         permisos=[PermisoResponse.model_validate(p) for p in permisos],
@@ -99,6 +101,7 @@ def crear_rol(
         id_rol=rol.id_rol,
         nombre=rol.nombre,
         descripcion=rol.descripcion,
+        estado=rol.estado,
         created_at=rol.created_at,
         updated_at=rol.updated_at,
         permisos=[PermisoResponse.model_validate(p) for p in permisos],
@@ -151,13 +154,41 @@ def actualizar_rol(
         id_rol=rol.id_rol,
         nombre=rol.nombre,
         descripcion=rol.descripcion,
+        estado=rol.estado,
         created_at=rol.created_at,
         updated_at=rol.updated_at,
         permisos=[PermisoResponse.model_validate(p) for p in permisos],
     )
 
 
-
+@router.patch("/{id_rol}/cambiar-estado", response_model=RolResponse)
+def cambiar_estado_rol(
+    id_rol: int,
+    data: RolCambiarEstado,
+    db: Session = Depends(get_db),
+    _: UserResponse = Depends(require_permiso("roles.gestionar")),
+):
+    rol = db.query(Rol).filter(Rol.id_rol == id_rol).first()
+    if not rol:
+        raise HTTPException(status_code=404, detail="Rol no encontrado")
+    rol.estado = data.estado
+    db.commit()
+    db.refresh(rol)
+    permisos = (
+        db.query(Permiso)
+        .join(RolesPermiso, RolesPermiso.id_permiso == Permiso.id_permiso)
+        .filter(RolesPermiso.id_rol == rol.id_rol)
+        .all()
+    )
+    return RolResponse(
+        id_rol=rol.id_rol,
+        nombre=rol.nombre,
+        descripcion=rol.descripcion,
+        estado=rol.estado,
+        created_at=rol.created_at,
+        updated_at=rol.updated_at,
+        permisos=[PermisoResponse.model_validate(p) for p in permisos],
+    )
 
 
 @router.post("/asignaciones/batch", status_code=200)

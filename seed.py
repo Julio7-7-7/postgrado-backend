@@ -121,21 +121,15 @@ def seed():
         "usuarios.gestionar",
     ]
 
-    # Corrección del tribunal: el admin informático no gestiona personas; la creación/
-    # edición/consulta de alumnos/docentes/administrativos queda para adm_academico y
-    # adm_legal. El informático solo asigna credenciales vía `usuarios.gestionar`.
-    PERMISOS_PERSONA_CRUD = {
-        "alumnos.crear", "alumnos.editar",
-        "docentes.crear", "docentes.editar",
-        "administrativos.crear", "administrativos.editar",
-    }
-    PERMISOS_PERSONA_VER = {
-        "alumnos.ver", "docentes.ver", "administrativos.ver",
-    }
-    permisos_acceso_total = [
-        p for p in permisos
-        if p not in PERMISOS_PERSONA_CRUD and p not in PERMISOS_PERSONA_VER
-    ]
+    # adm_informatico = "Acceso total al sistema" (ver roles_data arriba): el seed le
+    # asigna TODOS los permisos sin excepción. En una BD recién sembrada (producción
+    # fresca) esto evita que el rol quede con huecos silenciosos — pasó con
+    # alumnos.ver/docentes.*/administrativos.ver, excluidos antes por una decisión de
+    # acotar el alcance del informático a personas, pero eso dejaba una instalación
+    # nueva con el "acceso total" incapaz de ver alumnos/docentes/administrativos.
+    # Cada instalación que quiera acotar el alcance de este rol lo hace después,
+    # a mano, sobre su propia base (ver roles.gestionar en el catálogo de Roles).
+    permisos_acceso_total = list(permisos)
 
     roles_permisos_map = {
         "adm_informatico": permisos_acceso_total,
