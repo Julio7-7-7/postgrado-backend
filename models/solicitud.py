@@ -17,9 +17,10 @@ class Solicitud(Base):
         ForeignKey("detalle_programa_alumno.id_detalle_programa_alumno"),
         nullable=True,
     )
-    estado = Column(String(20), nullable=False, default="pendiente")
+    estado = Column(String(20), nullable=False, default="borrador")
     motivo = Column(Text, nullable=True)
     motivo_rechazo = Column(Text, nullable=True)
+    creado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     revisado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     fecha_revision = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
