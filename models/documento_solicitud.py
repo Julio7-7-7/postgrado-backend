@@ -12,6 +12,7 @@ class DocumentoSolicitud(Base):
     url_documento = Column(String(500), nullable=False)
     estado = Column(String(20), nullable=False, default="pendiente")
     fecha_entrega = Column(DateTime, nullable=True)
+    subido_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
 
     solicitud = relationship("Solicitud", back_populates="documentos")
     requisito = relationship("Requisito")
