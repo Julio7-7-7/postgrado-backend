@@ -34,7 +34,32 @@ antes de migrar el esquema):
    usuario: se fusiona en Usuario 134. El perfil de alumno se re-vincula a
    Usuario 134, se le agrega el rol `alumno`, y Usuario 59 queda desactivado
    (no se borra, por trazabilidad).
+
+FIX 2026-09-21 (incidente en producción): los pasos 1 y 3 estaban escritos
+con IDs fijos (`id_alumno` 8-27, `id_usuario` 59/134) tomados de UNA base de
+desarrollo puntual. Al correr esta migración contra otra base (producción,
+un dev fresco, staging) esos mismos números casi seguro pertenecen a
+personas/registros completamente distintos — o a nadie. Eso rompió
+`alembic upgrade head` en producción con un `ForeignKeyViolation` porque
+`id_usuario=134` no existe ahí (ver INSERT del paso 3), y el paso 1 era
+además más peligroso todavía: un DELETE físico en cascada (viola la regla
+del proyecto de "no DELETE físicos") que en cualquier base con ≥27 alumnos
+reales borraría en silencio los registros de las personas que ocupan esos
+IDs — notas, pagos e inscripciones incluidos, sin ningún error que lo
+avise. Se corrige así:
+
+- Paso 3: cada statement queda condicionado a que el UPDATE puntual
+  (`ci='157157' AND id_usuario=59`) haya afectado una fila Y a que
+  `id_usuario=134` exista de verdad en `usuarios` — si el escenario exacto
+  no se da (cualquier base que no sea la de desarrollo original), todo el
+  bloque queda como no-op limpio.
+- Paso 1: el DELETE en cascada queda detrás de la variable de entorno
+  `CONFIRMAR_LIMPIEZA_DEV_A1B2C3D4E5F7=1`, que solo se declara a mano en la
+  base donde se diagnosticó el patrón. Sin esa variable (el caso de
+  cualquier otra instalación, incluida producción), el bloque no se
+  ejecuta — cero riesgo de borrar datos reales por coincidencia de IDs.
 """
+import os
 from typing import Sequence, Union
 
 from alembic import op
@@ -54,54 +79,58 @@ ALUMNOS_PRUEBA_CORRUPTOS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 24, 25, 26, 27
 def upgrade() -> None:
     conn = op.get_bind()
 
-    # 1. Borrado en cascada de las 14 filas de alumno de prueba corruptas — va
-    # PRIMERO porque el paso 2 (sincronizar correo) colisionaría con estas filas
-    # si siguieran existiendo (varias comparten correo con el Usuario real de
-    # otra fila del mismo lote corrupto).
-    ids = ALUMNOS_PRUEBA_CORRUPTOS
-    conn.execute(sa.text(
-        "DELETE FROM pagos WHERE id_transaccion IN ("
-        "  SELECT id_transaccion FROM transaccion_pago WHERE id_detalle_programa_alumno IN ("
-        "    SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-        "  ) OR id_orden_pago IN ("
-        "    SELECT id_orden_pago FROM orden_pago WHERE id_detalle_programa_alumno IN ("
-        "      SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-        "    )"
-        "  )"
-        ")"
-    ), {"ids": ids})
-    conn.execute(sa.text(
-        "DELETE FROM transaccion_pago WHERE id_detalle_programa_alumno IN ("
-        "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-        ") OR id_orden_pago IN ("
-        "  SELECT id_orden_pago FROM orden_pago WHERE id_detalle_programa_alumno IN ("
-        "    SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-        "  )"
-        ")"
-    ), {"ids": ids})
-    conn.execute(sa.text(
-        "DELETE FROM orden_pago WHERE id_detalle_programa_alumno IN ("
-        "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-        ")"
-    ), {"ids": ids})
-    conn.execute(sa.text(
-        "DELETE FROM control_documentacion WHERE id_detalle_programa_alumno IN ("
-        "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-        ")"
-    ), {"ids": ids})
-    conn.execute(sa.text(
-        "DELETE FROM notas WHERE id_detalle_programa_alumno IN ("
-        "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-        ")"
-    ), {"ids": ids})
-    conn.execute(sa.text(
-        "DELETE FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
-    ), {"ids": ids})
-    conn.execute(sa.text(
-        "DELETE FROM alumnos WHERE id_alumno = ANY(:ids)"
-    ), {"ids": ids})
+    # 1. Borrado en cascada de las 14 filas de alumno de prueba corruptas.
+    # SOLO corre si se declara explícitamente CONFIRMAR_LIMPIEZA_DEV_A1B2C3D4E5F7=1
+    # — los ids son específicos de la base donde se diagnosticó el patrón (ver
+    # docstring del módulo); en cualquier otra base (producción, un dev fresco,
+    # staging) esos mismos ids casi seguro son estudiantes reales, y esto es un
+    # DELETE físico irreversible. Sin la variable, este bloque es un no-op.
+    if os.getenv("CONFIRMAR_LIMPIEZA_DEV_A1B2C3D4E5F7") == "1":
+        ids = ALUMNOS_PRUEBA_CORRUPTOS
+        conn.execute(sa.text(
+            "DELETE FROM pagos WHERE id_transaccion IN ("
+            "  SELECT id_transaccion FROM transaccion_pago WHERE id_detalle_programa_alumno IN ("
+            "    SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+            "  ) OR id_orden_pago IN ("
+            "    SELECT id_orden_pago FROM orden_pago WHERE id_detalle_programa_alumno IN ("
+            "      SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+            "    )"
+            "  )"
+            ")"
+        ), {"ids": ids})
+        conn.execute(sa.text(
+            "DELETE FROM transaccion_pago WHERE id_detalle_programa_alumno IN ("
+            "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+            ") OR id_orden_pago IN ("
+            "  SELECT id_orden_pago FROM orden_pago WHERE id_detalle_programa_alumno IN ("
+            "    SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+            "  )"
+            ")"
+        ), {"ids": ids})
+        conn.execute(sa.text(
+            "DELETE FROM orden_pago WHERE id_detalle_programa_alumno IN ("
+            "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+            ")"
+        ), {"ids": ids})
+        conn.execute(sa.text(
+            "DELETE FROM control_documentacion WHERE id_detalle_programa_alumno IN ("
+            "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+            ")"
+        ), {"ids": ids})
+        conn.execute(sa.text(
+            "DELETE FROM notas WHERE id_detalle_programa_alumno IN ("
+            "  SELECT id_detalle_programa_alumno FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+            ")"
+        ), {"ids": ids})
+        conn.execute(sa.text(
+            "DELETE FROM detalle_programa_alumno WHERE id_alumno = ANY(:ids)"
+        ), {"ids": ids})
+        conn.execute(sa.text(
+            "DELETE FROM alumnos WHERE id_alumno = ANY(:ids)"
+        ), {"ids": ids})
 
-    # 2. Sincronizar correo con el Usuario vinculado en las 3 tablas.
+    # 2. Sincronizar correo con el Usuario vinculado en las 3 tablas. Genérico,
+    # sin ids fijos: seguro en cualquier base.
     for tabla in TABLAS_PERSONA:
         conn.execute(sa.text(
             f"UPDATE {tabla} t SET correo = u.email "
@@ -109,18 +138,26 @@ def upgrade() -> None:
         ))
 
     # 3. Fusión puntual Cristian Choque (CI 157157): alumno pasa de Usuario 59 a 134.
-    conn.execute(sa.text(
+    # Cada paso queda condicionado a que el anterior haya encontrado ALGO —
+    # si esta base no tiene exactamente ese alumno con id_usuario=59, o no
+    # existe un usuario 134, todo el bloque es un no-op limpio (antes el
+    # INSERT/UPDATE de abajo se ejecutaban sin condición y reventaban con
+    # ForeignKeyViolation en cualquier base sin usuario 134 — el bug reportado
+    # en producción).
+    resultado = conn.execute(sa.text(
         "UPDATE alumnos SET id_usuario = 134, correo = 'alumno1@ejemplo.com' "
-        "WHERE ci = '157157' AND id_usuario = 59"
+        "WHERE ci = '157157' AND id_usuario = 59 "
+        "AND EXISTS (SELECT 1 FROM usuarios WHERE id_usuario = 134)"
     ))
-    conn.execute(sa.text(
-        "INSERT INTO usuario_roles (id_usuario, id_rol, rol_activo, created_at) "
-        "SELECT 134, id_rol, true, now() FROM roles WHERE nombre = 'alumno' "
-        "ON CONFLICT (id_usuario, id_rol) DO UPDATE SET rol_activo = true"
-    ))
-    conn.execute(sa.text(
-        "UPDATE usuarios SET activo = false WHERE id_usuario = 59"
-    ))
+    if resultado.rowcount > 0:
+        conn.execute(sa.text(
+            "INSERT INTO usuario_roles (id_usuario, id_rol, rol_activo, created_at) "
+            "SELECT 134, id_rol, true, now() FROM roles WHERE nombre = 'alumno' "
+            "ON CONFLICT (id_usuario, id_rol) DO UPDATE SET rol_activo = true"
+        ))
+        conn.execute(sa.text(
+            "UPDATE usuarios SET activo = false WHERE id_usuario = 59"
+        ))
 
 
 def downgrade() -> None:
