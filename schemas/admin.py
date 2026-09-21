@@ -27,11 +27,16 @@ class RolResponse(BaseModel):
     id_rol: int
     nombre: str
     descripcion: str | None = None
+    estado: str
     created_at: datetime
     updated_at: datetime
     permisos: list[PermisoResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class RolCambiarEstado(BaseModel):
+    estado: Literal["activo", "inactivo"]
 
 
 class ProfileInfo(BaseModel):
