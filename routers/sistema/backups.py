@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 from pathlib import Path
@@ -99,7 +100,16 @@ async def importar_backup(
     contenido = await file.read()
     if not contenido:
         raise HTTPException(status_code=400, detail="Archivo vacío")
-    ok, mensaje, backup_previo_id = restaurar_backup(contenido, current_user.id_usuario)
+    # Libera la propia sesión de esta request (require_permiso la deja abierta
+    # "idle in transaction" tras chequear permisos) antes de restaurar — evita
+    # que sea justo ELLA la que bloquee el DROP SCHEMA que viene más abajo.
+    db.commit()
+    # subprocess.run bloqueante (pg_dump/psql pueden tardar segundos a minutos):
+    # se corre en un thread aparte para no congelar el event loop de uvicorn
+    # (single-thread) y dejar sin respuesta a TODAS las demás requests mientras dura.
+    ok, mensaje, backup_previo_id = await asyncio.to_thread(
+        restaurar_backup, contenido, current_user.id_usuario
+    )
     if not ok:
         raise HTTPException(status_code=400, detail=mensaje)
     return ImportarBackupResponse(
