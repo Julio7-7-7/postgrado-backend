@@ -14,6 +14,10 @@ from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.pago import Pago
 from models.transaccion_pago import TransaccionPago
+from models.solicitud import Solicitud
+from models.control_documentacion import ControlDocumentacion
+from models.contratacion_docente import ContratacionDocente
+from models.orden_pago import OrdenPago
 from schemas.auth import UserResponse
 
 router = APIRouter(
@@ -84,6 +88,47 @@ def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(re
         "inscripciones_hoy": inscripciones_hoy,
         "modulos_en_curso": modulos_en_curso,
     }
+
+
+@router.get("/atencion")
+def atencion(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+    """Conteos accionables para el panel 'Requiere tu atención' del dashboard:
+    todo lo que ya está listo para que un admin actúe hoy (no simples totales)."""
+    solicitudes_pendientes = db.query(func.count(Solicitud.id_solicitud)).filter(
+        Solicitud.estado == "pendiente"
+    ).scalar() or 0
+
+    documentacion_pendiente = db.query(func.count(ControlDocumentacion.id_control_documentacion)).filter(
+        ControlDocumentacion.estado == "entregado"
+    ).scalar() or 0
+
+    contrataciones_pendientes = db.query(func.count(ContratacionDocente.id_contratacion)).filter(
+        ContratacionDocente.estado == "pendiente"
+    ).scalar() or 0
+
+    ordenes_pendientes_cobro = db.query(func.count(OrdenPago.id_orden_pago)).filter(
+        OrdenPago.estado == "emitida"
+    ).scalar() or 0
+
+    return {
+        "solicitudes_pendientes": solicitudes_pendientes,
+        "documentacion_pendiente": documentacion_pendiente,
+        "contrataciones_pendientes": contrataciones_pendientes,
+        "ordenes_pendientes_cobro": ordenes_pendientes_cobro,
+    }
+
+
+@router.get("/documentacion-pendiente")
+def documentacion_pendiente_ediciones(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+    """IDs de programa_version_edicion que tienen al menos un documento
+    'entregado' sin revisar — para resaltar esas tarjetas en el índice de
+    Documentación cuando se llega desde el panel 'Requiere tu atención'."""
+    filas = db.query(DetalleProgramaAlumno.id_programa_version_edicion).join(
+        ControlDocumentacion, ControlDocumentacion.id_detalle_programa_alumno == DetalleProgramaAlumno.id_detalle_programa_alumno
+    ).filter(
+        ControlDocumentacion.estado == "entregado"
+    ).distinct().all()
+    return [f[0] for f in filas]
 
 
 def _fecha_iso(f) -> str | None:
