@@ -9,9 +9,12 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import HTTPException
+from sqlalchemy import text
 
-from database import DATABASE_URL, SessionLocal
+from database import DATABASE_URL, SessionLocal, engine
 from models.backup import Backup
+
+RESTORE_TIMEOUT_SEG = 180
 
 BASE_DIR = Path(__file__).resolve().parent
 MEDIA_ROOT = BASE_DIR / "media"
@@ -150,6 +153,22 @@ def restaurar_backup(contenido: bytes, user_id: int | None) -> tuple[bool, str, 
                 finally:
                     db.close()
 
+                # Corta cualquier otra conexión a la BD antes del DROP SCHEMA. La más
+                # importante es la de esta misma request: `require_permiso` deja abierta
+                # (vía Depends(get_db) cacheado por FastAPI) una sesión "idle in
+                # transaction" que consultó `roles` para el chequeo de permisos y nunca
+                # se cierra hasta el final del request — eso solo basta para bloquear
+                # para siempre el ACCESS EXCLUSIVE lock que pide DROP SCHEMA (deadlock
+                # real, reproducido varias veces: psql esperando el lock mientras la
+                # propia conexión del backend queda idle in transaction).
+                engine.dispose()
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    conn.execute(text(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+                    ))
+                engine.dispose()
+
                 cfg = parse_db_url(DATABASE_URL)
                 env = {**os.environ, "PGPASSWORD": cfg["password"]}
                 cmd = [
@@ -163,9 +182,39 @@ def restaurar_backup(contenido: bytes, user_id: int | None) -> tuple[bool, str, 
                     "-c", "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
                     "-f", str(dump_path),
                 ]
-                result = subprocess.run(cmd, capture_output=True, env=env)
+                try:
+                    result = subprocess.run(cmd, capture_output=True, env=env, timeout=RESTORE_TIMEOUT_SEG)
+                except subprocess.TimeoutExpired:
+                    return False, (
+                        f"La restauración superó el tiempo máximo permitido "
+                        f"({RESTORE_TIMEOUT_SEG}s) y fue cancelada. La base puede haber "
+                        f"quedado parcialmente vacía: restaurá el backup previo "
+                        f"(id {reg_previo.id_backup}) antes de reintentar."
+                    ), None
                 if result.returncode != 0:
                     return False, f"Error al restaurar: {result.stderr.decode()[-400:]}", None
+
+                # El pool queda con conexiones muertas (se terminaron arriba) o abiertas
+                # sobre un schema que ya no existe: se descarta para que las próximas
+                # requests abran conexiones nuevas contra el schema recién restaurado.
+                engine.dispose()
+
+                # El dump trae su propio `alembic_version`: si el backup es más viejo
+                # que el código en ejecución (ej. restaurar un .bak de antes del
+                # refactor de `personas`), la BD queda en una revisión vieja y el
+                # backend rompe con "relation ... does not exist" en cualquier tabla
+                # agregada después — el error de "tablas" que reportó el usuario.
+                # Se corrige solo: cada restauración deja la BD al día con el código.
+                migracion = subprocess.run(
+                    [str(BASE_DIR / "venv" / "bin" / "python"), "-m", "alembic", "upgrade", "head"],
+                    capture_output=True, cwd=str(BASE_DIR), env=env, timeout=RESTORE_TIMEOUT_SEG,
+                )
+                if migracion.returncode != 0:
+                    return False, (
+                        "Backup restaurado pero falló al aplicar migraciones pendientes "
+                        f"para dejarlo compatible con el código actual: "
+                        f"{migracion.stderr.decode()[-400:]}"
+                    ), None
 
                 media_src = Path(tmp) / "media"
                 if media_src.exists():
