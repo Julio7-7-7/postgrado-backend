@@ -32,7 +32,6 @@ def crear(data: CarreraCreate, db: Session = Depends(get_db), current_user: User
         nombre=data.nombre,
         codigo=data.codigo,
         plan=data.plan,
-        sigla=data.sigla,
         descripcion=data.descripcion,
         estado=data.estado,
     )

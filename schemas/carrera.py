@@ -10,7 +10,6 @@ class CarreraBase(BaseModel):
     nombre: str
     codigo: str | None = None
     plan: str | None = None
-    sigla: str | None = None
     descripcion: str | None = None
     estado: EstadoCarreraEnum = EstadoCarreraEnum.activo
 
@@ -54,7 +53,6 @@ class CarreraUpdate(BaseModel):
     nombre: str | None = None
     codigo: str | None = None
     plan: str | None = None
-    sigla: str | None = None
     descripcion: str | None = None
     estado: EstadoCarreraEnum | None = None
 
