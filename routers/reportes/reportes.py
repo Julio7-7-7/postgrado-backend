@@ -133,7 +133,7 @@ def opciones_reportes(
             }
             for p in programas
         ],
-        "carreras": [{"id_carrera": c.id_carrera, "nombre": c.nombre, "sigla": c.sigla} for c in carreras],
+        "carreras": [{"id_carrera": c.id_carrera, "nombre": c.nombre, "codigo": c.codigo} for c in carreras],
         "ediciones": cabeceras,
     }
 

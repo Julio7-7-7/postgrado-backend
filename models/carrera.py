@@ -11,7 +11,6 @@ class Carrera(Base):
     nombre = Column(String(200), nullable=False)
     codigo = Column(String(20), nullable=True)
     plan = Column(String(20), nullable=True)
-    sigla = Column(String(30), nullable=True)
     descripcion = Column(Text, nullable=True)
     estado = Column(String(20), nullable=False, default="activo")
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
