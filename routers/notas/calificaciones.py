@@ -14,6 +14,7 @@ from models.programa import Programa
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
 from models.historial_inscripcion import HistorialInscripcion
+from models.control_documentacion import ControlDocumentacion
 from schemas.nota import (
     NotaCreate, NotaUpdate, NotaResponse,
     NotaDocenteResponse, NotaModuloResponse,
@@ -21,8 +22,9 @@ from schemas.nota import (
     NotasEdicionResponse,
 )
 from schemas.enums import clasificar_nota, redondear_nota, ESTADOS_CON_CALIFICACION
+from schemas.control_documentacion import ControlDocumentacionResponse
 from schemas.auth import UserResponse
-from routers._utils import es_alumno_actual
+from routers._utils import es_alumno_actual, nombre_usuario
 
 router = APIRouter(
     prefix="/notas",
@@ -541,6 +543,15 @@ def transcript_alumno(
         Nota.id_detalle_programa_alumno.in_(inscripcion_ids)
     ).all() if inscripcion_ids else []
 
+    controles = db.query(ControlDocumentacion).options(
+        joinedload(ControlDocumentacion.requisito)
+    ).filter(
+        ControlDocumentacion.id_detalle_programa_alumno.in_(inscripcion_ids)
+    ).all() if inscripcion_ids else []
+    controles_by_dpa: dict[int, list[ControlDocumentacion]] = {}
+    for c in controles:
+        controles_by_dpa.setdefault(c.id_detalle_programa_alumno, []).append(c)
+
     historiales = db.query(HistorialInscripcion).filter(
         (HistorialInscripcion.id_detalle_destino.in_(inscripcion_ids))
     ).all() if inscripcion_ids else []
@@ -727,6 +738,13 @@ def transcript_alumno(
             if dpm_inicio:
                 mod_inicio_efectivo = dpm_inicio.orden
 
+        control_items: list[ControlDocumentacionResponse] = []
+        for c in controles_by_dpa.get(ins.id_detalle_programa_alumno, []):
+            control_raw = ControlDocumentacionResponse.model_validate(c).model_dump()
+            control_raw["requisito_nombre"] = c.requisito.nombre if c.requisito else None
+            control_raw["revisado_por"] = nombre_usuario(db, c.revisado_por_id_usuario)
+            control_items.append(ControlDocumentacionResponse(**control_raw))
+
         inscripcion_items.append(InscripcionTranscriptItem(
             id_detalle_programa_alumno=ins.id_detalle_programa_alumno,
             estado=ins.estado,
@@ -737,9 +755,11 @@ def transcript_alumno(
             programa_nombre=prog.nombre_programa if prog else "N/A",
             modalidad_nombre=modalidad.nombre_modalidad if modalidad else "N/A",
             carrera_nombre=carrera_map.get(ins.id_carrera).nombre if ins.id_carrera and carrera_map.get(ins.id_carrera) else None,
+            foto=(prog.foto if prog else None) or (pv.foto if pv else None),
             modulo_inicio=mod_inicio_efectivo,
             modulos=modulos_items,
             promedio=promedio_ins,
+            control_documentacion=control_items,
             migrado_a_edicion_numero=migrado_a_edicion_numero,
             migrado_a_edicion_anio=migrado_a_edicion_anio,
             migrado_a_edicion_semestre=migrado_a_edicion_semestre,

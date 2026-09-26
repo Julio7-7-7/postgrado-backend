@@ -2,6 +2,7 @@ from datetime import datetime, date
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 from schemas.enums import NotaCalificacion, clasificar_nota
+from schemas.control_documentacion import ControlDocumentacionResponse
 
 
 class NotaCreate(BaseModel):
@@ -182,9 +183,11 @@ class InscripcionTranscriptItem(BaseModel):
     programa_nombre: str
     modalidad_nombre: str
     carrera_nombre: str | None = None
+    foto: str | None = None
     modulo_inicio: int
     modulos: list[ModuloTranscriptItem]
     promedio: float | None
+    control_documentacion: list[ControlDocumentacionResponse] = Field(default_factory=list)
     migrado_a_edicion_numero: int | None = None
     migrado_a_edicion_anio: int | None = None
     migrado_a_edicion_semestre: int | None = None
