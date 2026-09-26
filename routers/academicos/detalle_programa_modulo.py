@@ -122,7 +122,7 @@ def actualizar_estado_auto(detalle: DetalleProgramaModulo, db: Session) -> bool:
     return False
 
 @router.post("/", response_model=DetalleProgramaModuloResponse, status_code=201)
-def crear(data: DetalleProgramaModuloCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("modulos.crear"))):
+def crear(data: DetalleProgramaModuloCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programacion_modulo.crear"))):
     if not db.query(ProgramaVersionEdicion).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == data.id_programa_version_edicion
     ).first():
@@ -148,7 +148,7 @@ def crear(data: DetalleProgramaModuloCreate, db: Session = Depends(get_db), curr
     return detalle
 
 @router.post("/reordenar", status_code=200)
-def reordenar(data: ReordenarRequest, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("modulos.editar"))):
+def reordenar(data: ReordenarRequest, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programacion_modulo.editar"))):
     ids_recibidos = {item.id_detalle for item in data.ordenes}
     ordenes_recibidos = [item.orden for item in data.ordenes]
     esperados = set(range(1, len(data.ordenes) + 1))
@@ -261,8 +261,8 @@ def listar(
     programa_id: int | None = None,
     disponible: bool | None = None,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("modulos.ver")),
-):
+current_user: UserResponse = Depends(require_permiso("programacion_modulo.ver")),
+    ):
     query = query_base(db)
     if edicion_id:
         query = query.filter(DetalleProgramaModulo.id_programa_version_edicion == edicion_id)
@@ -298,7 +298,7 @@ def listar(
     return resultados
 
 @router.get("/{id}", response_model=DetalleProgramaModuloResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("modulos.ver"))):
+def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programacion_modulo.ver"))):
     detalle = query_base(db).filter(
         DetalleProgramaModulo.id_detalle_programa_modulo == id
     ).first()
@@ -313,7 +313,7 @@ def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse =
     return detalle
 
 @router.patch("/{id}", response_model=DetalleProgramaModuloResponse)
-def editar(id: int, data: DetalleProgramaModuloUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("modulos.editar"))):
+def editar(id: int, data: DetalleProgramaModuloUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programacion_modulo.editar"))):
     detalle = query_base(db).filter(
         DetalleProgramaModulo.id_detalle_programa_modulo == id
     ).first()

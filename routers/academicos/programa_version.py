@@ -24,7 +24,7 @@ router = APIRouter(
 )
 
 @router.post("/", response_model=ProgramaVersionResponse, status_code=201)
-def crear(data: ProgramaVersionCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.crear"))):
+def crear(data: ProgramaVersionCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("versiones.crear"))):
     programa = db.query(Programa).filter(Programa.id_programa == data.id_programa).first()
     if not programa:
         raise HTTPException(status_code=404, detail="El programa especificado no existe")
@@ -86,7 +86,7 @@ def _cargar_counts_masivo(versiones, db):
         pv.ediciones_count = count_map.get(pv.id_programa_version, 0)
 
 @router.get("/", response_model=list[ProgramaVersionResponse])
-def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("versiones.ver"))):
     versiones = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa)).all()
     _cargar_counts_masivo(versiones, db)
     return versiones
@@ -97,8 +97,8 @@ def listar_paginadas(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("programas.ver")),
-):
+current_user: UserResponse = Depends(require_permiso("versiones.ver")),
+    ):
     query = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa))
     if programa_id:
         query = query.filter(ProgramaVersion.id_programa == programa_id)
@@ -112,7 +112,7 @@ def listar_paginadas(
     )
 
 @router.get("/{id}", response_model=ProgramaVersionResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("versiones.ver"))):
     pv = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa)).filter(
         ProgramaVersion.id_programa_version == id
     ).first()
@@ -122,7 +122,7 @@ def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse =
     return pv
 
 @router.patch("/{id}", response_model=ProgramaVersionResponse)
-def editar(id: int, data: ProgramaVersionUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.editar"))):
+def editar(id: int, data: ProgramaVersionUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("versiones.editar"))):
     pv = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa)).filter(
         ProgramaVersion.id_programa_version == id
     ).first()
