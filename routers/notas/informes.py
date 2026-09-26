@@ -72,7 +72,7 @@ def _nombre_usuario(db: Session, id_usuario: int) -> str | None:
 def generar_informe(
     data: InformeNotasRequest,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.registrar")),
+    current_user: UserResponse = Depends(require_permiso("informes_notas.gestionar")),
 ):
     contenido = armar_contenido(db, data)
     es_final = data.tipo == "final"
@@ -186,7 +186,7 @@ def _elegibles_final(db: Session, id_edicion: int, contenido: dict, dpas_map: di
 def informes_por_edicion(
     id_edicion: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+    current_user: UserResponse = Depends(require_permiso("informes_notas.gestionar")),
 ):
     informes = db.query(InformeNotas).filter(
         InformeNotas.id_programa_version_edicion == id_edicion
@@ -201,7 +201,7 @@ def informes_por_edicion(
 def obtener_informe(
     id_informe: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+    current_user: UserResponse = Depends(require_permiso("informes_notas.gestionar")),
 ):
     informe = db.query(InformeNotas).filter(
         InformeNotas.id_informe == id_informe
