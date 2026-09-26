@@ -429,9 +429,9 @@ def actualizar_roles_usuario(
     current_user: UserResponse = Depends(require_permiso("usuarios.gestionar")),
 ):
     usuario = db.query(Usuario).options(
-        joinedload(Usuario.alumno),
-        joinedload(Usuario.docente),
-        joinedload(Usuario.administrativo),
+        joinedload(Usuario.persona).joinedload(Persona.alumno),
+        joinedload(Usuario.persona).joinedload(Persona.docente),
+        joinedload(Usuario.persona).joinedload(Persona.administrativo),
         joinedload(Usuario.usuario_roles),
     ).filter(Usuario.id_usuario == id_usuario).first()
     if not usuario:
