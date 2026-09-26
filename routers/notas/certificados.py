@@ -95,7 +95,7 @@ def _siguiente_numero(db: Session, id_edicion: int) -> int:
 def certificados_por_informe(
     id_informe: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+    current_user: UserResponse = Depends(require_permiso("certificados.gestionar")),
 ):
     certificados = db.query(CertificadoNotas).filter(
         CertificadoNotas.id_informe == id_informe
@@ -131,7 +131,7 @@ def certificados_por_informe(
 def elegibles_certificados(
     id_edicion: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+    current_user: UserResponse = Depends(require_permiso("certificados.gestionar")),
 ):
     pve, _, _ = resolver_edicion(db, id_edicion)
     dpas = db.query(DetalleProgramaAlumno).filter(
@@ -168,7 +168,7 @@ def elegibles_certificados(
 def emitir_certificados(
     data: CertificadoEmitirRequest,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.registrar")),
+    current_user: UserResponse = Depends(require_permiso("certificados.gestionar")),
 ):
     pve, _, _ = resolver_edicion(db, data.id_programa_version_edicion)
     if pve.estado != "finalizado":
@@ -235,7 +235,7 @@ def emitir_certificados(
 def certificados_por_edicion(
     id_edicion: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+    current_user: UserResponse = Depends(require_permiso("certificados.gestionar")),
 ):
     certificados = db.query(CertificadoNotas).filter(
         CertificadoNotas.id_programa_version_edicion == id_edicion
@@ -249,7 +249,7 @@ def certificados_por_edicion(
 def obtener_certificado(
     id_certificado: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+    current_user: UserResponse = Depends(require_permiso("certificados.gestionar")),
 ):
     cert = db.query(CertificadoNotas).filter(
         CertificadoNotas.id_certificado == id_certificado
@@ -265,7 +265,7 @@ def obtener_certificado(
 def registrar_impresion(
     id_certificado: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+    current_user: UserResponse = Depends(require_permiso("certificados.gestionar")),
 ):
     cert = db.query(CertificadoNotas).filter(
         CertificadoNotas.id_certificado == id_certificado

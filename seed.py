@@ -22,6 +22,30 @@ def get_or_create(model, defaults=None, **kwargs):
     return instance, True
 
 
+# El sync debe resolver cada rol del mapa por su nombre canónico (clave del mapa)
+# O por la etiqueta visible en BD (p.ej. "adm_academico" vs "Adm Académico").
+# Sin esto, los roles con etiqueta en BD se quedan con permisos viejos y un seed
+# nuevo duplicaría el rol con el nombre canónico (bug detectado 2026-09-25).
+_ALIASES_ROL = {
+    "adm_informatico": ["adm_informatico"],
+    "adm_academico": ["adm_academico", "Adm Académico"],
+    "adm_legal": ["adm_legal", "Adm Legal"],
+    "adm_contable": ["adm_contable", "Adm Contable"],
+    "adm_director": ["adm_director", "Director"],
+    "adm_pasante": ["adm_pasante"],
+    "docente": ["docente"],
+    "alumno": ["alumno"],
+}
+
+
+def _resolver_rol(db_, nombre_canonico):
+    for nombre in [nombre_canonico] + _ALIASES_ROL.get(nombre_canonico, []):
+        rol = db_.query(Rol).filter(Rol.nombre == nombre).first()
+        if rol:
+            return rol
+    return None
+
+
 def _crear_usuario_admin(email, password, ci, nombre, apellido):
     usuario = db.query(Usuario).filter(Usuario.email == email).first()
     if not usuario:
@@ -84,8 +108,10 @@ def seed():
         "dashboard.ver",
 
         "programas.ver", "programas.crear", "programas.editar", "programas.eliminar",
+        "versiones.ver", "versiones.crear", "versiones.editar",
         "ediciones.ver", "ediciones.crear", "ediciones.editar", "ediciones.eliminar",
         "modulos.ver", "modulos.crear", "modulos.editar", "modulos.eliminar",
+        "programacion_modulo.ver", "programacion_modulo.crear", "programacion_modulo.editar",
         "horarios.ver", "horarios.crear", "horarios.editar",
 
         "docentes.ver", "docentes.crear", "docentes.editar", "docentes.eliminar",
@@ -134,37 +160,52 @@ def seed():
     roles_permisos_map = {
         "adm_informatico": permisos_acceso_total,
 
+        # Tabla de casos de uso del usuario (Diagramas.xlsx, Proyecto de Grado):
+        # el BLOQUE COMPLETO DE PROGRAMAS (Tipo de Programa, Programa, Versión,
+        # Módulo, Edición, Programación Módulo, Horario Módulo, Disposición de
+        # horas) + Gestionar Inscripción/Estudiante + Carrera + Control de
+        # Documentación + Resumen académico + Informes/Certificados de notas
+        # pertenecen a ADM ACAD (antes estaban en adm_legal — alineado acá al
+        # 2026-09-25 a pedido del usuario).
         "adm_academico": [
             "dashboard.ver",
+            "tipos_programa.ver", "tipos_programa.crear", "tipos_programa.editar",
+            "programas.ver", "programas.crear", "programas.editar",
+            "versiones.ver", "versiones.crear", "versiones.editar",
+            "modulos.ver", "modulos.crear", "modulos.editar",
+            "ediciones.ver", "ediciones.crear", "ediciones.editar",
+            "programacion_modulo.ver", "programacion_modulo.crear", "programacion_modulo.editar",
+            "horarios.ver", "horarios.crear", "horarios.editar",
+            "disposicion_horas.ver", "disposicion_horas.crear",
             "alumnos.ver", "alumnos.crear", "alumnos.editar",
-            "docentes.ver", "docentes.crear", "docentes.editar",
-            "ediciones.ver",
-            "tipos_programa.ver",
-            "disposicion_horas.ver",
+            "carreras.ver", "carreras.crear", "carreras.editar",
+            # modalidades_academicas.ver/tipos_descuento.ver: catálogos de solo
+            # lectura que necesita el propio flujo de Inscripción (selects de
+            # modalidad académica y descuento al inscribir/incorporar) — se
+            # habían dejado solo en adm_legal (dueño de la CONFIGURACIÓN de esos
+            # catálogos) al alinear el bloque de Programas a ADM ACAD, pero sin
+            # esto el select de modalidad queda vacío para quien sí necesita
+            # usarlos (bug real 2026-09-25, reportado por el usuario).
             "modalidades_academicas.ver",
-            "carreras.ver",
-            "requisitos.ver",
             "tipos_descuento.ver",
+            "documentos.revisar", "documentos.aprobar",
+            "notas.ver",
+            "informes_notas.gestionar", "certificados.gestionar",
             "historial.ver",
         ],
 
+        # ADM LEGAL = Gestionar Administrativo + Gestionar Docente + Ruta
+        # Documental (config por tipo-programa) + Contratación Docente +
+        # Documentación (Requisito, Modalidad, Tipo Descuento, Tipo de Solicitud).
         "adm_legal": [
             "dashboard.ver",
-            "programas.ver", "programas.crear", "programas.editar", "programas.eliminar",
-            "ediciones.ver", "ediciones.crear", "ediciones.editar", "ediciones.eliminar",
-            "modulos.ver", "modulos.crear", "modulos.editar", "modulos.eliminar",
-            "horarios.ver", "horarios.crear", "horarios.editar",
-            "docentes.ver",
             "administrativos.ver", "administrativos.crear", "administrativos.editar",
-            "contrataciones.ver", "contrataciones.crear", "contrataciones.editar", "contrataciones.eliminar",
-            "alumnos.ver",
-            "documentos.revisar", "documentos.aprobar",
-            "tipos_programa.ver", "tipos_programa.crear", "tipos_programa.editar",
-            "disposicion_horas.ver", "disposicion_horas.crear",
+            "docentes.ver", "docentes.crear", "docentes.editar",
+            "contrataciones.ver", "contrataciones.crear", "contrataciones.editar",
+            "tipos_programa.ver",
+            "requisitos.ver", "requisitos.crear", "requisitos.editar",
             "modalidades_academicas.ver", "modalidades_academicas.crear", "modalidades_academicas.editar",
-            "carreras.ver", "carreras.crear", "carreras.editar",
-            "requisitos.ver", "requisitos.crear", "requisitos.editar", "requisitos.eliminar",
-            "tipos_descuento.ver", "tipos_descuento.crear", "tipos_descuento.editar", "tipos_descuento.eliminar",
+            "tipos_descuento.ver", "tipos_descuento.crear", "tipos_descuento.editar",
             "tipos_solicitud.ver", "tipos_solicitud.crear", "tipos_solicitud.editar",
             "historial.ver",
         ],
@@ -182,8 +223,10 @@ def seed():
         "adm_director": [
             "dashboard.ver",
             "programas.ver",
+            "versiones.ver",
             "ediciones.ver",
             "modulos.ver",
+            "programacion_modulo.ver",
             "docentes.ver",
             "contrataciones.ver", "contrataciones.editar",
             "alumnos.ver", "alumnos.editar",
@@ -204,6 +247,7 @@ def seed():
         "adm_pasante": [
             "dashboard.ver",
             "programas.ver",
+            "versiones.ver",
             "ediciones.ver",
             "alumnos.ver",
             "documentos.revisar",
@@ -217,6 +261,7 @@ def seed():
 
         "docente": [
             "modulos.ver",
+            "programacion_modulo.ver",
             "horarios.ver",
             "notas.subir", "notas.ver",
         ],
@@ -226,6 +271,7 @@ def seed():
             "alumnos.ver",
             "notas.ver",
             "programas.ver",
+            "versiones.ver",
             "ediciones.ver",
             "modalidades_academicas.ver",
             "tipos_descuento.ver",
@@ -234,8 +280,12 @@ def seed():
     }
 
     for nombre, desc in roles_data.items():
-        rol, created = get_or_create(Rol, defaults={"descripcion": desc}, nombre=nombre)
-        print(f"  {'✅' if created else '🔄'} Rol {nombre}")
+        rol = _resolver_rol(db, nombre)
+        if rol is None:
+            rol, created = get_or_create(Rol, defaults={"descripcion": desc}, nombre=nombre)
+            print(f"  ✅ Rol {nombre}")
+        else:
+            print(f"  🔄 Rol {nombre} (BD: {rol.nombre})")
 
     for codigo in permisos:
         perm, created = get_or_create(
@@ -246,8 +296,24 @@ def seed():
         if created:
             print(f"  {'✅' if created else '🔄'} Permiso: {codigo}")
 
+    # Sync autoritativo: cada rol del mapa queda EXACTAMENTE con su set de permisos
+    # (agrega los faltantes y elimina los que sobran). Los roles que no están en el
+    # mapa (p.ej. "Secretaria") no se tocan.
     for nombre_rol, permisos_rol in roles_permisos_map.items():
-        rol = db.query(Rol).filter(Rol.nombre == nombre_rol).first()
+        rol = _resolver_rol(db, nombre_rol)
+        if rol is None:
+            continue
+        codigos_objetivo = set(permisos_rol)
+        links_actuales = (
+            db.query(Permiso, RolesPermiso)
+            .join(RolesPermiso, RolesPermiso.id_permiso == Permiso.id_permiso)
+            .filter(RolesPermiso.id_rol == rol.id_rol)
+            .all()
+        )
+        for perm, link in links_actuales:
+            if perm.codigo not in codigos_objetivo:
+                db.delete(link)
+        db.commit()
         for codigo in permisos_rol:
             perm = db.query(Permiso).filter(Permiso.codigo == codigo).first()
             if perm:
@@ -258,25 +324,7 @@ def seed():
                 if not exists:
                     db.add(RolesPermiso(id_rol=rol.id_rol, id_permiso=perm.id_permiso))
                     db.commit()
-        print(f"  ✅ Permisos asignados a: {nombre_rol}")
-
-    # Reconciliación: el rol legacy "Adm Informatico" (acceso total) debe tener
-    # el mismo set de permisos que "adm_informatico" (no-op en BD recién creadas).
-    for nombre_rol_legacy in ("Adm Informatico",):
-        rol_legacy = db.query(Rol).filter(Rol.nombre == nombre_rol_legacy).first()
-        if rol_legacy:
-            for codigo in permisos_acceso_total:
-                perm = db.query(Permiso).filter(Permiso.codigo == codigo).first()
-                if not perm:
-                    continue
-                exists = db.query(RolesPermiso).filter(
-                    RolesPermiso.id_rol == rol_legacy.id_rol,
-                    RolesPermiso.id_permiso == perm.id_permiso,
-                ).first()
-                if not exists:
-                    db.add(RolesPermiso(id_rol=rol_legacy.id_rol, id_permiso=perm.id_permiso))
-                    db.commit()
-            print(f"  ✅ Permisos sincronizados a rol legacy: {nombre_rol_legacy}")
+        print(f"  ✅ Permisos sincronizados a: {nombre_rol} ({len(codigos_objetivo)} permisos)")
 
     modalidad_ed_continua = db.query(ModalidadAcademica).filter(
         ModalidadAcademica.nombre_modalidad == "Educación Continua"
@@ -607,6 +655,9 @@ def _descripcion_permiso(codigo: str) -> str:
         "programas.crear": "Crear nuevos programas",
         "programas.editar": "Editar programas existentes",
         "programas.eliminar": "Eliminar programas",
+        "versiones.ver": "Ver versiones de programas",
+        "versiones.crear": "Crear versiones de programas",
+        "versiones.editar": "Editar versiones de programas (incluye marcar versión vigente)",
         "ediciones.ver": "Ver ediciones de programas",
         "ediciones.crear": "Crear nuevas ediciones",
         "ediciones.editar": "Editar ediciones existentes",
@@ -615,6 +666,9 @@ def _descripcion_permiso(codigo: str) -> str:
         "modulos.crear": "Crear módulos",
         "modulos.editar": "Editar módulos",
         "modulos.eliminar": "Eliminar módulos",
+        "programacion_modulo.ver": "Ver la programación de módulos (en qué fecha arranca cada módulo)",
+        "programacion_modulo.crear": "Crear la programación de módulos (fechas de inicio)",
+        "programacion_modulo.editar": "Editar la programación de módulos (fechas, orden y estados)",
         "docentes.ver": "Ver listado de docentes",
         "docentes.crear": "Crear docentes",
         "docentes.editar": "Editar docentes",
