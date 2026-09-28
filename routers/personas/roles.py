@@ -7,8 +7,20 @@ from models.roles_permiso import RolesPermiso
 from schemas.admin import RolCreate, RolUpdate, RolResponse, RolCambiarEstado, PermisoResponse, BatchAsignacionesRequest
 from dependencies import get_current_user, require_permiso
 from schemas.auth import UserResponse
+from permiso_dependencias import permisos_faltantes
 
 router = APIRouter(prefix="/roles", tags=["Roles"], dependencies=[Depends(get_current_user)])
+
+
+def _calcular_advertencias(permisos: list[Permiso]) -> list[str]:
+    """Nunca bloquea ni agrega nada — solo informa qué dependencia declarada
+    (permiso_dependencias.py) le falta al set final, para que el formulario
+    de Rol se lo muestre al admin y decida a mano si la agrega."""
+    huecos = permisos_faltantes([p.codigo for p in permisos])
+    return [
+        f"'{codigo}' puede no funcionar sin: {', '.join(faltan)}"
+        for codigo, faltan in huecos.items()
+    ]
 
 
 @router.get("", response_model=list[RolResponse])
@@ -105,6 +117,7 @@ def crear_rol(
         created_at=rol.created_at,
         updated_at=rol.updated_at,
         permisos=[PermisoResponse.model_validate(p) for p in permisos],
+        advertencias=_calcular_advertencias(permisos),
     )
 
 
@@ -158,6 +171,7 @@ def actualizar_rol(
         created_at=rol.created_at,
         updated_at=rol.updated_at,
         permisos=[PermisoResponse.model_validate(p) for p in permisos],
+        advertencias=_calcular_advertencias(permisos),
     )
 
 

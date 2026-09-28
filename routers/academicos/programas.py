@@ -31,12 +31,19 @@ def crear(data: ProgramaCreate, db: Session = Depends(get_db), current_user: Use
     db.refresh(nuevo)
     return nuevo
 
+# Sin require_permiso("programas.ver") a propósito: el catálogo de programas
+# no es dato sensible (ya se muestra público en la landing vía
+# /programa-version-edicion/activas) y muchas pantallas de OTROS roles
+# necesitan leerlo como referencia (selects de Informe Económico, Nueva
+# Contratación) sin ser dueñas de la pantalla de gestión de Programas.
+# programas.ver sigue gateando crear/editar y el ítem del navbar — solo se
+# sacó de la lectura. Ver AGENTS.md.
 @router.get("/", response_model=list[ProgramaResponse])
-def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def listar(db: Session = Depends(get_db)):
     return db.query(Programa).options(joinedload(Programa.tipo_programa)).all()
 
 @router.get("/{id}", response_model=ProgramaResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def obtener(id: int, db: Session = Depends(get_db)):
     programa = db.query(Programa).options(joinedload(Programa.tipo_programa)).filter(Programa.id_programa == id).first()
     if not programa:
         raise HTTPException(status_code=404, detail="No encontrado")

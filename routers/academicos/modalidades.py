@@ -55,11 +55,14 @@ def crear(data: ModalidadAcademicaCreate, db: Session = Depends(get_db), current
     ).first()
 
 
+# Sin require_permiso("modalidades_academicas.ver") a propósito en la
+# lectura — catálogo no sensible, leído como referencia desde otros roles
+# (ej. selects de Inscripción). Sigue gateando crear/editar y el ítem del
+# navbar. Ver AGENTS.md.
 @router.get("/", response_model=list[ModalidadAcademicaResponse])
 def listar(
     id_tipo_programa: int | None = Query(None),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("modalidades_academicas.ver")),
 ):
     query = db.query(ModalidadAcademica)
     if id_tipo_programa is not None:
@@ -71,7 +74,7 @@ def listar(
 
 
 @router.get("/{id}", response_model=ModalidadAcademicaResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("modalidades_academicas.ver"))):
+def obtener(id: int, db: Session = Depends(get_db)):
     modalidad = _cargar_con_relations(
         db.query(ModalidadAcademica).filter(ModalidadAcademica.id_modalidad_academica == id)
     ).first()

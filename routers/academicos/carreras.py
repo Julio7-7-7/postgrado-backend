@@ -41,8 +41,11 @@ def crear(data: CarreraCreate, db: Session = Depends(get_db), current_user: User
     return nueva
 
 
+# Sin require_permiso("carreras.ver") a propósito en la lectura — catálogo
+# no sensible, leído como referencia desde otros roles (ej. matriz de
+# Pagos). Sigue gateando crear/editar y el ítem del navbar. Ver AGENTS.md.
 @router.get("/", response_model=list[CarreraResponse])
-def listar(solo_activas: bool = False, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("carreras.ver"))):
+def listar(solo_activas: bool = False, db: Session = Depends(get_db)):
     query = db.query(Carrera)
     if solo_activas:
         query = query.filter(Carrera.estado == "activo")
@@ -50,7 +53,7 @@ def listar(solo_activas: bool = False, db: Session = Depends(get_db), current_us
 
 
 @router.get("/{id}", response_model=CarreraResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("carreras.ver"))):
+def obtener(id: int, db: Session = Depends(get_db)):
     carrera = db.query(Carrera).filter(Carrera.id_carrera == id).first()
     if not carrera:
         raise HTTPException(status_code=404, detail="No encontrado")
