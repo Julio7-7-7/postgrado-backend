@@ -1,7 +1,8 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
 from dependencies import get_current_user, require_permiso
@@ -10,7 +11,7 @@ from models.carrera import Carrera
 from models.certificado_notas import CertificadoNotas
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.detalle_programa_modulo import DetalleProgramaModulo
-from models.informe_notas import InformeNotas
+from models.modalidad_academica import ModalidadAcademica
 from models.modulo import Modulo
 from models.nota import Nota
 from models.programa import Programa
@@ -36,6 +37,13 @@ ESTADOS_POBLACION_LABEL = {
     "retirado": "Retirados",
     "abandono": "Abandonos",
 }
+ORDEN_CLASIFICACION = ["sobresaliente", "distinguido", "bueno", "suficiente", "insuficiente", "abandono"]
+CALIFICACIONES_APRUEBAN = {
+    NotaCalificacion.SUFICIENTE,
+    NotaCalificacion.BUENO,
+    NotaCalificacion.DISTINGUIDO,
+    NotaCalificacion.SOBRESALIENTE,
+}
 
 
 def _validar_rango(desde: str | None, hasta: str | None) -> tuple[date, date]:
@@ -45,19 +53,6 @@ def _validar_rango(desde: str | None, hasta: str | None) -> tuple[date, date]:
     if d > h:
         raise HTTPException(status_code=400, detail="La fecha 'desde' no puede ser mayor que 'hasta'")
     return d, h
-
-
-def _nombre_programa(edicion: ProgramaVersionEdicion) -> str:
-    if edicion and edicion.programa_version and edicion.programa_version.programa:
-        return edicion.programa_version.programa.nombre_programa
-    return "Programa"
-
-
-def _carrera_nombre(db: Session, detalle: DetalleProgramaAlumno) -> str | None:
-    if detalle.id_carrera:
-        c = db.query(Carrera).filter(Carrera.id_carrera == detalle.id_carrera).first()
-        return c.nombre if c else None
-    return None
 
 
 def _edicion_ids_por_segmento(
@@ -76,6 +71,52 @@ def _edicion_ids_por_segmento(
     return {r[0] for r in q.all()}
 
 
+def _aplicar_dpa(
+    query,
+    id_carrera: int | None,
+    id_modalidad_academica: int | None,
+):
+    """Filtros que viven en la inscripción (detalle_programa_alumno)."""
+    if id_carrera:
+        query = query.filter(DetalleProgramaAlumno.id_carrera == id_carrera)
+    if id_modalidad_academica:
+        query = query.filter(DetalleProgramaAlumno.id_modalidad_academica == id_modalidad_academica)
+    return query
+
+
+def _aplicar_edicion(
+    query,
+    db: Session,
+    columna_edicion,
+    id_programa: int | None,
+    id_version: int | None,
+    id_edicion: int | None,
+):
+    """Filtros de programa/versión/edición sobre la columna que ya está unida a la edición."""
+    if id_edicion:
+        return query.filter(columna_edicion == id_edicion)
+    if id_programa or id_version:
+        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
+        return query.filter(columna_edicion.in_(ids) if ids else columna_edicion == -1)
+    return query
+
+
+def _filtro_devuelto(
+    id_carrera: int | None,
+    id_modalidad_academica: int | None,
+    id_programa: int | None,
+    id_version: int | None,
+    id_edicion: int | None,
+) -> dict:
+    return {
+        "id_carrera": id_carrera,
+        "id_modalidad_academica": id_modalidad_academica,
+        "id_programa": id_programa,
+        "id_version": id_version,
+        "id_edicion": id_edicion,
+    }
+
+
 @router.get("/opciones")
 def opciones_reportes(
     db: Session = Depends(get_db),
@@ -83,10 +124,22 @@ def opciones_reportes(
 ):
     programas = db.query(Programa).order_by(Programa.nombre_programa).all()
     carreras = db.query(Carrera).order_by(Carrera.nombre).all()
-    ediciones = db.query(ProgramaVersionEdicion).order_by(
-        ProgramaVersionEdicion.anio.desc(),
-        ProgramaVersionEdicion.semestre.desc(),
-    ).all()
+    modalidades = (
+        db.query(ModalidadAcademica)
+        .filter(ModalidadAcademica.estado == "activo")
+        .order_by(ModalidadAcademica.nombre_modalidad)
+        .all()
+    )
+    ediciones = (
+        db.query(ProgramaVersionEdicion)
+        .join(ProgramaVersion, ProgramaVersion.id_programa_version == ProgramaVersionEdicion.id_programa_version)
+        .options(joinedload(ProgramaVersionEdicion.programa_version).joinedload(ProgramaVersion.programa))
+        .order_by(
+            ProgramaVersionEdicion.anio.desc(),
+            ProgramaVersionEdicion.semestre.desc(),
+        )
+        .all()
+    )
 
     cabeceras = []
     for e in ediciones:
@@ -94,6 +147,8 @@ def opciones_reportes(
         prog = pv.programa if pv else None
         cabeceras.append({
             "id_programa_version_edicion": e.id_programa_version_edicion,
+            "id_programa_version": e.id_programa_version,
+            "id_programa": pv.id_programa if pv else None,
             "programa": prog.nombre_programa if prog else "Programa",
             "version": pv.version if pv else None,
             "edicion": e.edicion,
@@ -134,6 +189,10 @@ def opciones_reportes(
             for p in programas
         ],
         "carreras": [{"id_carrera": c.id_carrera, "nombre": c.nombre, "codigo": c.codigo} for c in carreras],
+        "modalidades": [
+            {"id_modalidad_academica": m.id_modalidad_academica, "nombre": m.nombre_modalidad}
+            for m in modalidades
+        ],
         "ediciones": cabeceras,
     }
 
@@ -143,86 +202,87 @@ def _ingresos(
     desde: date,
     hasta: date,
     id_carrera: int | None,
+    id_modalidad_academica: int | None,
     id_programa: int | None,
     id_version: int | None,
+    id_edicion: int | None,
 ):
-    query = db.query(
-        TransaccionPago,
-        DetalleProgramaAlumno,
-        ProgramaVersionEdicion,
-    ).join(
-        DetalleProgramaAlumno,
-        DetalleProgramaAlumno.id_detalle_programa_alumno == TransaccionPago.id_detalle_programa_alumno,
-    ).join(
-        ProgramaVersionEdicion,
-        ProgramaVersionEdicion.id_programa_version_edicion == DetalleProgramaAlumno.id_programa_version_edicion,
-    ).filter(
-        TransaccionPago.estado == "confirmado",
-        TransaccionPago.fecha_pago >= desde,
-        TransaccionPago.fecha_pago <= hasta,
-    )
+    """Agregado en SQL (por mes y por programa): no carga las transacciones a memoria."""
 
-    if id_carrera:
-        query = query.filter(DetalleProgramaAlumno.id_carrera == id_carrera)
-    if id_programa or id_version:
-        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
-        query = query.filter(
-            DetalleProgramaAlumno.id_programa_version_edicion.in_(ids)
-            if ids
-            else DetalleProgramaAlumno.id_programa_version_edicion == -1
+    def base():
+        q = (
+            db.query(TransaccionPago)
+            .join(
+                DetalleProgramaAlumno,
+                DetalleProgramaAlumno.id_detalle_programa_alumno == TransaccionPago.id_detalle_programa_alumno,
+            )
+            .join(
+                ProgramaVersionEdicion,
+                ProgramaVersionEdicion.id_programa_version_edicion == DetalleProgramaAlumno.id_programa_version_edicion,
+            )
+            .filter(
+                TransaccionPago.estado == "confirmado",
+                TransaccionPago.fecha_pago >= desde,
+                TransaccionPago.fecha_pago <= hasta,
+            )
+        )
+        q = _aplicar_dpa(q, id_carrera, id_modalidad_academica)
+        return _aplicar_edicion(
+            q, db, DetalleProgramaAlumno.id_programa_version_edicion, id_programa, id_version, id_edicion
         )
 
-    filas = query.all()
+    mes_expr = func.to_char(TransaccionPago.fecha_pago, "YYYY-MM")
+    por_mes = (
+        base()
+        .with_entities(mes_expr.label("periodo"), func.sum(TransaccionPago.monto_total).label("monto"))
+        .group_by(mes_expr)
+        .order_by(mes_expr)
+        .all()
+    )
 
-    total = 0.0
-    por_mes: dict[str, float] = {}
-    por_edicion: dict[str, float] = {}
-    por_concepto = {"matricula": 0.0, "cuotas": 0.0}
-    matricula_esperado = 0.0
-    matricula_pagado = 0.0
-
-    for t, dpa, e in filas:
-        monto = float(t.monto_total)
-        total += monto
-        clave_mes = str(t.fecha_pago)[:7]
-        por_mes[clave_mes] = por_mes.get(clave_mes, 0.0) + monto
-
-        prog = _nombre_programa(e)
-        por_edicion[prog] = por_edicion.get(prog, 0.0) + monto
+    por_programa = (
+        base()
+        .join(ProgramaVersion, ProgramaVersion.id_programa_version == ProgramaVersionEdicion.id_programa_version)
+        .join(Programa, Programa.id_programa == ProgramaVersion.id_programa)
+        .with_entities(Programa.nombre_programa.label("programa"), func.sum(TransaccionPago.monto_total).label("monto"))
+        .group_by(Programa.nombre_programa)
+        .order_by(Programa.nombre_programa)
+        .all()
+    )
 
     return {
-        "total": round(total, 2),
-        "por_mes": [{"periodo": k, "monto": round(v, 2)} for k, v in sorted(por_mes.items())],
-        "por_edicion": [{"programa": k, "monto": round(v, 2)} for k, v in sorted(por_edicion.items())],
+        "total": round(sum(float(m or 0) for _, m in por_mes), 2),
+        "por_mes": [{"periodo": k, "monto": round(float(v or 0), 2)} for k, v in por_mes],
+        "por_programa": [{"programa": k, "monto": round(float(v or 0), 2)} for k, v in por_programa],
     }
 
 
 def _deudores_snapshot(
     db: Session,
     id_carrera: int | None,
+    id_modalidad_academica: int | None,
     id_programa: int | None,
     id_version: int | None,
+    id_edicion: int | None,
 ):
-    query = db.query(DetalleProgramaAlumno).filter(
-        DetalleProgramaAlumno.estado.in_(ESTADOS_CON_DEUDA)
-    )
-    if id_carrera:
-        query = query.filter(DetalleProgramaAlumno.id_carrera == id_carrera)
-    if id_programa or id_version:
-        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
-        query = query.filter(
-            DetalleProgramaAlumno.id_programa_version_edicion.in_(ids)
-            if ids
-            else DetalleProgramaAlumno.id_programa_version_edicion == -1
+    query = db.query(DetalleProgramaAlumno).filter(DetalleProgramaAlumno.estado.in_(ESTADOS_CON_DEUDA))
+    query = _aplicar_dpa(query, id_carrera, id_modalidad_academica)
+    if id_programa or id_version or id_edicion:
+        query = _aplicar_edicion(
+            query, db, DetalleProgramaAlumno.id_programa_version_edicion, id_programa, id_version, id_edicion
         )
 
     detalles = query.all()
-    dpa_ids = [d.id_detalle_programa_alumno for d in detalles]
 
     edicion_ids = {d.id_programa_version_edicion for d in detalles}
-    ediciones = db.query(ProgramaVersionEdicion).filter(
-        ProgramaVersionEdicion.id_programa_version_edicion.in_(edicion_ids)
-    ).all() if edicion_ids else []
+    ediciones = (
+        db.query(ProgramaVersionEdicion)
+        .filter(ProgramaVersionEdicion.id_programa_version_edicion.in_(edicion_ids))
+        .options(joinedload(ProgramaVersionEdicion.programa_version).joinedload(ProgramaVersion.programa))
+        .all()
+        if edicion_ids
+        else []
+    )
     edicion_por_id = {e.id_programa_version_edicion: e for e in ediciones}
 
     modulos_por_edicion: dict[int, list] = {}
@@ -234,6 +294,10 @@ def _deudores_snapshot(
     alumnos_ids = {d.id_alumno for d in detalles}
     alumnos = db.query(Alumno).filter(Alumno.id_alumno.in_(alumnos_ids)).all() if alumnos_ids else []
     alumno_por_id = {a.id_alumno: a for a in alumnos}
+
+    carrera_ids = {d.id_carrera for d in detalles if d.id_carrera}
+    carreras = db.query(Carrera).filter(Carrera.id_carrera.in_(carrera_ids)).all() if carrera_ids else []
+    carrera_por_id = {c.id_carrera: c.nombre for c in carreras}
 
     deuda_total = 0.0
     deudores: list[dict] = []
@@ -254,7 +318,7 @@ def _deudores_snapshot(
 
         deuda_total += saldo
         alumno = alumno_por_id.get(detalle.id_alumno)
-        prog = _nombre_programa(edicion)
+        prog = edicion.programa_version.programa.nombre_programa if edicion.programa_version and edicion.programa_version.programa else "Programa"
         deuda_por_programa[prog] = round(deuda_por_programa.get(prog, 0.0) + saldo, 2)
         deudores.append({
             "id_detalle_programa_alumno": detalle.id_detalle_programa_alumno,
@@ -264,7 +328,7 @@ def _deudores_snapshot(
             "ci": alumno.ci if alumno else None,
             "celular": alumno.celular if alumno else None,
             "correo": alumno.correo if alumno else None,
-            "carrera": _carrera_nombre(db, detalle),
+            "carrera": carrera_por_id.get(detalle.id_carrera) if detalle.id_carrera else None,
             "programa": prog,
             "estado": detalle.estado,
             "saldo": saldo,
@@ -297,22 +361,20 @@ def reporte_economico(
     desde: str | None = Query(None),
     hasta: str | None = Query(None),
     id_carrera: int | None = Query(None),
+    id_modalidad_academica: int | None = Query(None),
     id_programa: int | None = Query(None),
     id_version: int | None = Query(None),
+    id_edicion: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("reportes.ver")),
 ):
     d, h = _validar_rango(desde, hasta)
-    ingresos = _ingresos(db, d, h, id_carrera, id_programa, id_version)
-    deudores = _deudores_snapshot(db, id_carrera, id_programa, id_version)
+    ingresos = _ingresos(db, d, h, id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion)
+    deudores = _deudores_snapshot(db, id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion)
     return {
         "desde": str(d),
         "hasta": str(h),
-        "filtro": {
-            "id_carrera": id_carrera,
-            "id_programa": id_programa,
-            "id_version": id_version,
-        },
+        "filtro": _filtro_devuelto(id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion),
         "ingresos": ingresos,
         "deuda": {
             "total": deudores["deuda_total"],
@@ -329,29 +391,32 @@ def reporte_poblacion(
     desde: str | None = Query(None),
     hasta: str | None = Query(None),
     id_carrera: int | None = Query(None),
+    id_modalidad_academica: int | None = Query(None),
     id_programa: int | None = Query(None),
     id_version: int | None = Query(None),
+    id_edicion: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("reportes.ver")),
 ):
     d, h = _validar_rango(desde, hasta)
 
-    query = db.query(DetalleProgramaAlumno).join(
-        ProgramaVersionEdicion,
-        ProgramaVersionEdicion.id_programa_version_edicion == DetalleProgramaAlumno.id_programa_version_edicion,
-    ).filter(
-        DetalleProgramaAlumno.fecha_inscripcion.isnot(None),
-        DetalleProgramaAlumno.fecha_inscripcion >= d,
-        DetalleProgramaAlumno.fecha_inscripcion <= h,
+    query = (
+        db.query(DetalleProgramaAlumno)
+        .join(
+            ProgramaVersionEdicion,
+            ProgramaVersionEdicion.id_programa_version_edicion == DetalleProgramaAlumno.id_programa_version_edicion,
+        )
+        .options(joinedload(DetalleProgramaAlumno.programa_version_edicion).joinedload(ProgramaVersionEdicion.programa_version).joinedload(ProgramaVersion.programa))
+        .filter(
+            DetalleProgramaAlumno.fecha_inscripcion.isnot(None),
+            DetalleProgramaAlumno.fecha_inscripcion >= d,
+            DetalleProgramaAlumno.fecha_inscripcion <= h,
+        )
     )
-    if id_carrera:
-        query = query.filter(DetalleProgramaAlumno.id_carrera == id_carrera)
-    if id_programa or id_version:
-        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
-        query = query.filter(
-            DetalleProgramaAlumno.id_programa_version_edicion.in_(ids)
-            if ids
-            else DetalleProgramaAlumno.id_programa_version_edicion == -1
+    query = _aplicar_dpa(query, id_carrera, id_modalidad_academica)
+    if id_programa or id_version or id_edicion:
+        query = _aplicar_edicion(
+            query, db, DetalleProgramaAlumno.id_programa_version_edicion, id_programa, id_version, id_edicion
         )
 
     detalles = query.all()
@@ -363,19 +428,13 @@ def reporte_poblacion(
 
     for detalle in detalles:
         estado = detalle.estado
-        if estado in por_estado:
-            por_estado[estado] += 1
-        else:
-            por_estado.setdefault(estado, 0)
-            por_estado[estado] += 1
+        por_estado[estado] = por_estado.get(estado, 0) + 1
 
         if detalle.es_incorporacion:
             incorporaciones += 1
 
-        edicion = db.query(ProgramaVersionEdicion).filter(
-            ProgramaVersionEdicion.id_programa_version_edicion == detalle.id_programa_version_edicion
-        ).first()
-        prog = _nombre_programa(edicion) if edicion else "Programa"
+        edicion = detalle.programa_version_edicion
+        prog = edicion.programa_version.programa.nombre_programa if edicion and edicion.programa_version and edicion.programa_version.programa else "Programa"
         g = por_programa.setdefault(prog, {"programa": prog, "cantidad": 0, "retirados": 0, "graduados": 0})
         g["cantidad"] += 1
         if detalle.estado == "retirado":
@@ -402,13 +461,12 @@ def reporte_poblacion(
     return {
         "desde": str(d),
         "hasta": str(h),
-        "filtro": {
-            "id_carrera": id_carrera,
-            "id_programa": id_programa,
-            "id_version": id_version,
-        },
+        "filtro": _filtro_devuelto(id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion),
         "total": len(detalles),
-        "por_estado": [{"estado": k, "label": ESTADOS_POBLACION_LABEL.get(k, k), "cantidad": v} for k, v in por_estado.items()],
+        "por_estado": [
+            {"estado": k, "label": ESTADOS_POBLACION_LABEL.get(k, k), "cantidad": v}
+            for k, v in por_estado.items()
+        ],
         "incorporaciones": incorporaciones,
         "egresados": {
             "educacion_continua": egresados_informe,
@@ -425,48 +483,41 @@ def reporte_rendimiento(
     desde: str | None = Query(None),
     hasta: str | None = Query(None),
     id_carrera: int | None = Query(None),
+    id_modalidad_academica: int | None = Query(None),
     id_programa: int | None = Query(None),
     id_version: int | None = Query(None),
+    id_edicion: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("reportes.ver")),
 ):
     d, h = _validar_rango(desde, hasta)
 
     query = db.query(Nota).filter(Nota.fecha >= d, Nota.fecha <= h)
-    if id_carrera:
+    if id_carrera or id_modalidad_academica:
         query = query.join(
             DetalleProgramaAlumno,
             DetalleProgramaAlumno.id_detalle_programa_alumno == Nota.id_detalle_programa_alumno,
-        ).filter(DetalleProgramaAlumno.id_carrera == id_carrera)
-    if id_programa or id_version:
-        ids = _edicion_ids_por_segmento(db, id_programa, id_version)
+        )
+        query = _aplicar_dpa(query, id_carrera, id_modalidad_academica)
+    if id_programa or id_version or id_edicion:
         query = query.join(
             DetalleProgramaModulo,
             DetalleProgramaModulo.id_detalle_programa_modulo == Nota.id_detalle_programa_modulo,
-        ).filter(
-            DetalleProgramaModulo.id_programa_version_edicion.in_(ids)
-            if ids
-            else DetalleProgramaModulo.id_programa_version_edicion == -1,
+        )
+        query = _aplicar_edicion(
+            query, db, DetalleProgramaModulo.id_programa_version_edicion, id_programa, id_version, id_edicion
         )
 
     notas = query.all()
 
-    if not notas:
-        return {
-            "desde": str(d),
-            "hasta": str(h),
-            "filtro": {
-                "id_carrera": id_carrera,
-                "id_programa": id_programa,
-                "id_version": id_version,
-            },
-            "total_notas": 0,
-            "promedio_general": 0,
-            "por_clasificacion": [],
-            "por_modulo": [],
-            "aprobados": 0,
-            "reprobados": 0,
-        }
+    # Mapas de módulo resueltos de una vez: antes se consultaban DPM y Módulo por nota (2N queries).
+    dpm_ids = {n.id_detalle_programa_modulo for n in notas}
+    dpms = db.query(DetalleProgramaModulo).filter(DetalleProgramaModulo.id_detalle_programa_modulo.in_(dpm_ids)).all() if dpm_ids else []
+    dpm_por_id = {d.id_detalle_programa_modulo: d for d in dpms}
+    mod_ids = {d.id_modulo for d in dpms}
+    nombre_por_modulo = {
+        m.id_modulo: m.nombre_modulo for m in (db.query(Modulo).filter(Modulo.id_modulo.in_(mod_ids)).all() if mod_ids else [])
+    }
 
     total = 0.0
     clasificacion: dict[str, int] = {}
@@ -480,49 +531,43 @@ def reporte_rendimiento(
         c = clasificar_nota(val)
         clasificacion[c.value] = clasificacion.get(c.value, 0) + 1
 
-        if c in (NotaCalificacion.SUFICIENTE, NotaCalificacion.BUENO, NotaCalificacion.DISTINGUIDO, NotaCalificacion.SOBRESALIENTE):
+        aprobado = c in CALIFICACIONES_APRUEBAN
+        if aprobado:
             aprobados += 1
         else:
             reprobados += 1
 
-        dpm = db.query(DetalleProgramaModulo).filter(
-            DetalleProgramaModulo.id_detalle_programa_modulo == n.id_detalle_programa_modulo
-        ).first()
-        if dpm:
-            g = por_modulo.setdefault(dpm.id_detalle_programa_modulo, {
-                "id_detalle_programa_modulo": dpm.id_detalle_programa_modulo,
-                "orden": dpm.orden,
-                "nombre": "",
-                "suma": 0.0,
-                "cantidad": 0,
-                "aprobados": 0,
-                "reprobados": 0,
-            })
-            mod = db.query(Modulo).filter(Modulo.id_modulo == dpm.id_modulo).first()
-            g["nombre"] = mod.nombre_modulo if mod else f"Módulo #{dpm.id_modulo}"
-            g["suma"] += val
-            g["cantidad"] += 1
-            if c in (NotaCalificacion.SUFICIENTE, NotaCalificacion.BUENO, NotaCalificacion.DISTINGUIDO, NotaCalificacion.SOBRESALIENTE):
-                g["aprobados"] += 1
-            else:
-                g["reprobados"] += 1
+        dpm = dpm_por_id.get(n.id_detalle_programa_modulo)
+        if not dpm:
+            continue
+        g = por_modulo.setdefault(dpm.id_detalle_programa_modulo, {
+            "id_detalle_programa_modulo": dpm.id_detalle_programa_modulo,
+            "orden": dpm.orden,
+            "nombre": nombre_por_modulo.get(dpm.id_modulo, f"Módulo #{dpm.id_modulo}"),
+            "suma": 0.0,
+            "cantidad": 0,
+            "aprobados": 0,
+            "reprobados": 0,
+        })
+        g["suma"] += val
+        g["cantidad"] += 1
+        if aprobado:
+            g["aprobados"] += 1
+        else:
+            g["reprobados"] += 1
 
     for g in por_modulo.values():
         g["promedio"] = round(g["suma"] / g["cantidad"], 2)
+        g.pop("suma", None)
 
-    orden_clasif = ["sobresaliente", "distinguido", "bueno", "suficiente", "insuficiente", "abandono"]
     return {
         "desde": str(d),
         "hasta": str(h),
-        "filtro": {
-            "id_carrera": id_carrera,
-            "id_programa": id_programa,
-            "id_version": id_version,
-        },
+        "filtro": _filtro_devuelto(id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion),
         "total_notas": len(notas),
-        "promedio_general": round(total / len(notas), 2),
+        "promedio_general": round(total / len(notas), 2) if notas else 0,
         "por_clasificacion": [
-            {"clasificacion": c, "cantidad": clasificacion.get(c, 0)} for c in orden_clasif
+            {"clasificacion": c, "cantidad": clasificacion.get(c, 0)} for c in ORDEN_CLASIFICACION
         ],
         "por_modulo": sorted(por_modulo.values(), key=lambda x: x["orden"]),
         "aprobados": aprobados,

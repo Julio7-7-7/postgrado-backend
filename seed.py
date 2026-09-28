@@ -202,6 +202,16 @@ def seed():
             "administrativos.ver", "administrativos.crear", "administrativos.editar",
             "docentes.ver", "docentes.crear", "docentes.editar",
             "contrataciones.ver", "contrataciones.crear", "contrataciones.editar",
+            # programas.ver/versiones.ver/ediciones.ver: crear una Contratación
+            # (contratacion-create.ts) arma su cascada Programa->Versión->Edición
+            # para elegir a qué módulo/edición se contrata al docente — sin estos
+            # 3 permisos, 3 de las 4 llamadas paralelas del formulario devuelven
+            # 403 sin handler de error, el contador de carga nunca llega a 4 y el
+            # spinner "Cargando datos" queda girando para siempre (bug real
+            # 2026-09-28, reportado por Julio).
+            "programas.ver",
+            "versiones.ver",
+            "ediciones.ver",
             "tipos_programa.ver",
             "requisitos.ver", "requisitos.crear", "requisitos.editar",
             "modalidades_academicas.ver", "modalidades_academicas.crear", "modalidades_academicas.editar",
@@ -214,6 +224,15 @@ def seed():
             "dashboard.ver",
             "alumnos.ver", "alumnos.editar",
             "pagos.ver", "pagos.registrar", "pagos.anular",
+            # programas.ver/versiones.ver: Informe Económico (informe-economico.ts)
+            # arma su cascada Programa->Versión->Edición con ProgramaService.getAll()
+            # y ProgramaVersionService.getAll(), guardados con estos permisos en el
+            # backend — sin ellos, GET /programas y /programas-version devuelven 403
+            # y la página le quedaba sin cargar a Adm Contable (bug real 2026-09-28).
+            # Efecto secundario conocido: al tener programas.ver, nav.config.ts
+            # también le muestra el ítem "Programas" (solo lectura, sin crear/editar).
+            "programas.ver",
+            "versiones.ver",
             "ediciones.ver",
             "tipos_descuento.ver",
             "carreras.ver",

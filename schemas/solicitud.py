@@ -185,11 +185,14 @@ class CandidatoMigracion(BaseModel):
     alumno_apellido: str | None = None
     alumno_ci: str | None = None
     id_detalle_programa_alumno: int
+    id_programa_version_edicion: int
     dpa_estado: str = ""
     programa_nombre: str | None = None
+    foto: str | None = None
     edicion_numero: int | None = None
     edicion_anio: int | None = None
     edicion_semestre: int | None = None
+    edicion_estado: str = ""
     notas: list[NotaCandidato] = []
     id_solicitud_en_curso: int | None = None
     estado_solicitud_en_curso: str | None = None
@@ -205,6 +208,7 @@ class CandidatoReincorporacion(BaseModel):
     id_detalle_programa_alumno: int
     id_programa_version_edicion: int
     programa_nombre: str | None = None
+    foto: str | None = None
     edicion_numero: int | None = None
     edicion_anio: int | None = None
     edicion_semestre: int | None = None
