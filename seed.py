@@ -1,4 +1,5 @@
 from database import SessionLocal
+from permiso_dependencias import permisos_faltantes
 from models import Rol, Permiso, RolesPermiso, ModalidadAcademica, Requisito, Usuario, UsuarioRol, Persona, Alumno, Docente, Administrativo, TipoPrograma, ModalidadRequisito
 from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
@@ -179,15 +180,13 @@ def seed():
             "disposicion_horas.ver", "disposicion_horas.crear",
             "alumnos.ver", "alumnos.crear", "alumnos.editar",
             "carreras.ver", "carreras.crear", "carreras.editar",
-            # modalidades_academicas.ver/tipos_descuento.ver: catálogos de solo
-            # lectura que necesita el propio flujo de Inscripción (selects de
-            # modalidad académica y descuento al inscribir/incorporar) — se
-            # habían dejado solo en adm_legal (dueño de la CONFIGURACIÓN de esos
-            # catálogos) al alinear el bloque de Programas a ADM ACAD, pero sin
-            # esto el select de modalidad queda vacío para quien sí necesita
-            # usarlos (bug real 2026-09-25, reportado por el usuario).
-            "modalidades_academicas.ver",
-            "tipos_descuento.ver",
+            # El flujo de Inscripción/Incorporación lee Modalidad Académica y
+            # Tipo de Descuento como referencia (selects), pero "Gestionar"
+            # esos 2 catálogos es de Adm Legal en la tabla de casos de uso —
+            # no hace falta modalidades_academicas.ver/tipos_descuento.ver
+            # acá, esa lectura ya está abierta a cualquier logueado (ver
+            # routers/academicos/modalidades.py y AGENTS.md). Hasta el
+            # 2026-09-28 estuvieron acá como parche puntual para ese select.
             "documentos.revisar", "documentos.aprobar",
             "notas.ver",
             "informes_notas.gestionar", "certificados.gestionar",
@@ -197,22 +196,17 @@ def seed():
         # ADM LEGAL = Gestionar Administrativo + Gestionar Docente + Ruta
         # Documental (config por tipo-programa) + Contratación Docente +
         # Documentación (Requisito, Modalidad, Tipo Descuento, Tipo de Solicitud).
+        # Nueva Contratación (contratacion-create.ts) lee Programa/Versión/
+        # Edición/Tipo de Programa como referencia (cascada del formulario),
+        # pero "Gestionar" esos catálogos no es de Adm Legal en la tabla de
+        # casos de uso — no hace falta programas.ver/versiones.ver/
+        # ediciones.ver/tipos_programa.ver acá, esa lectura ya está abierta a
+        # cualquier logueado (ver routers/academicos/programas.py y AGENTS.md).
         "adm_legal": [
             "dashboard.ver",
             "administrativos.ver", "administrativos.crear", "administrativos.editar",
             "docentes.ver", "docentes.crear", "docentes.editar",
             "contrataciones.ver", "contrataciones.crear", "contrataciones.editar",
-            # programas.ver/versiones.ver/ediciones.ver: crear una Contratación
-            # (contratacion-create.ts) arma su cascada Programa->Versión->Edición
-            # para elegir a qué módulo/edición se contrata al docente — sin estos
-            # 3 permisos, 3 de las 4 llamadas paralelas del formulario devuelven
-            # 403 sin handler de error, el contador de carga nunca llega a 4 y el
-            # spinner "Cargando datos" queda girando para siempre (bug real
-            # 2026-09-28, reportado por Julio).
-            "programas.ver",
-            "versiones.ver",
-            "ediciones.ver",
-            "tipos_programa.ver",
             "requisitos.ver", "requisitos.crear", "requisitos.editar",
             "modalidades_academicas.ver", "modalidades_academicas.crear", "modalidades_academicas.editar",
             "tipos_descuento.ver", "tipos_descuento.crear", "tipos_descuento.editar",
@@ -224,19 +218,15 @@ def seed():
             "dashboard.ver",
             "alumnos.ver", "alumnos.editar",
             "pagos.ver", "pagos.registrar", "pagos.anular",
-            # programas.ver/versiones.ver: Informe Económico (informe-economico.ts)
-            # arma su cascada Programa->Versión->Edición con ProgramaService.getAll()
-            # y ProgramaVersionService.getAll(), guardados con estos permisos en el
-            # backend — sin ellos, GET /programas y /programas-version devuelven 403
-            # y la página le quedaba sin cargar a Adm Contable (bug real 2026-09-28).
-            # Efecto secundario conocido: al tener programas.ver, nav.config.ts
-            # también le muestra el ítem "Programas" (solo lectura, sin crear/editar).
-            "programas.ver",
-            "versiones.ver",
-            "ediciones.ver",
-            "tipos_descuento.ver",
-            "carreras.ver",
             "historial.ver",
+            # Informe Económico/Pagos leen Programa/Versión/Edición/Tipo de
+            # Descuento/Carrera como referencia (selects, columnas), pero
+            # "Gestionar" esos catálogos no es de Adm Contable en la tabla de
+            # casos de uso — no hace falta programas.ver/versiones.ver/
+            # ediciones.ver/tipos_descuento.ver/carreras.ver acá, esa lectura
+            # ya está abierta a cualquier logueado (ver comentario en
+            # routers/academicos/programas.py y AGENTS.md). Tenerlos acá solo
+            # le agregaría botones de navbar que no le corresponden.
         ],
 
         "adm_director": [
@@ -344,6 +334,10 @@ def seed():
                     db.add(RolesPermiso(id_rol=rol.id_rol, id_permiso=perm.id_permiso))
                     db.commit()
         print(f"  ✅ Permisos sincronizados a: {nombre_rol} ({len(codigos_objetivo)} permisos)")
+
+        huecos = permisos_faltantes(permisos_rol)
+        for codigo, faltan in huecos.items():
+            print(f"  ⚠ {nombre_rol} tiene '{codigo}' pero no {faltan}, que necesita para funcionar")
 
     modalidad_ed_continua = db.query(ModalidadAcademica).filter(
         ModalidadAcademica.nombre_modalidad == "Educación Continua"

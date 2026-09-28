@@ -31,6 +31,10 @@ class RolResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     permisos: list[PermisoResponse] = []
+    # Avisos de dependencias declaradas (permiso_dependencias.py) que el set
+    # final de este rol no cubre. Nunca bloquea el guardado ni agrega nada
+    # solo — es información para que quien edita el rol decida a mano.
+    advertencias: list[str] = []
 
     model_config = ConfigDict(from_attributes=True)
 

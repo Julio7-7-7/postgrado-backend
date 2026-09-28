@@ -85,8 +85,12 @@ def _cargar_counts_masivo(versiones, db):
     for pv in versiones:
         pv.ediciones_count = count_map.get(pv.id_programa_version, 0)
 
+# Sin require_permiso("versiones.ver") a propósito en la lectura — mismo
+# criterio que programas.py: catálogo no sensible, leído como referencia
+# desde pantallas de otros roles. versiones.ver sigue gateando crear/editar
+# y el ítem del navbar. Ver AGENTS.md.
 @router.get("/", response_model=list[ProgramaVersionResponse])
-def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("versiones.ver"))):
+def listar(db: Session = Depends(get_db)):
     versiones = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa)).all()
     _cargar_counts_masivo(versiones, db)
     return versiones
@@ -97,7 +101,6 @@ def listar_paginadas(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-current_user: UserResponse = Depends(require_permiso("versiones.ver")),
     ):
     query = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa))
     if programa_id:
@@ -112,7 +115,7 @@ current_user: UserResponse = Depends(require_permiso("versiones.ver")),
     )
 
 @router.get("/{id}", response_model=ProgramaVersionResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("versiones.ver"))):
+def obtener(id: int, db: Session = Depends(get_db)):
     pv = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa)).filter(
         ProgramaVersion.id_programa_version == id
     ).first()
