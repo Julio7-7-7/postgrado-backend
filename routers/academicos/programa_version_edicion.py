@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session, joinedload
 from datetime import date, datetime
 import math
 from database import get_db
-from dependencies import require_permiso
+from dependencies import get_current_user, require_permiso
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.programa_version import ProgramaVersion
 from models.programa import Programa
@@ -205,8 +205,13 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
     db.refresh(nueva)
     return nueva
 
+# Sin require_permiso("ediciones.ver") a propósito en la lectura — mismo
+# criterio que programas.py/programa_version.py: catálogo no sensible,
+# leído como referencia desde pantallas de otros roles (y /activas, abajo,
+# ya era público del todo). ediciones.ver sigue gateando crear/editar y el
+# ítem del navbar. Ver AGENTS.md.
 @router.get("/", response_model=list[ProgramaVersionEdicionResponse])
-def listar(programa_version_id: int | None = None, activas: bool | None = None, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("ediciones.ver"))):
+def listar(programa_version_id: int | None = None, activas: bool | None = None, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     query = query_base(db)
     if programa_version_id:
         query = query.filter(ProgramaVersionEdicion.id_programa_version == programa_version_id)
@@ -222,7 +227,7 @@ def listar_paginadas(
     page: int = Query(1, ge=1),
     per_page: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("ediciones.ver")),
+    current_user: UserResponse = Depends(get_current_user),
 ):
     query = query_base(db)
     if programa_version_id:
@@ -308,7 +313,7 @@ def buscar_postulantes(
 
 
 @router.get("/{id}", response_model=ProgramaVersionEdicionResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("ediciones.ver"))):
+def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     pve = query_base(db).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == id
     ).first()

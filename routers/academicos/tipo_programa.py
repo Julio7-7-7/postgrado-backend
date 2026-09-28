@@ -50,14 +50,17 @@ def crear(data: TipoProgramaCreate, db: Session = Depends(get_db), current_user:
     return nuevo
 
 
+# Sin require_permiso("tipos_programa.ver") a propósito en la lectura —
+# catálogo no sensible, leído como referencia desde otros roles. Sigue
+# gateando crear/editar y el ítem del navbar. Ver AGENTS.md.
 @router.get("/", response_model=list[TipoProgramaResponse])
-def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("tipos_programa.ver"))):
+def listar(db: Session = Depends(get_db)):
     query = db.query(TipoPrograma)
     return _cargar_con_relations(query).all()
 
 
 @router.get("/{id}", response_model=TipoProgramaResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("tipos_programa.ver"))):
+def obtener(id: int, db: Session = Depends(get_db)):
     query = db.query(TipoPrograma).filter(TipoPrograma.id_tipo_programa == id)
     tipo = _cargar_con_relations(query).first()
     if not tipo:

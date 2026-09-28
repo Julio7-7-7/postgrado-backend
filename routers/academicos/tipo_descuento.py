@@ -72,11 +72,13 @@ def crear(data: TipoDescuentoCreate, db: Session = Depends(get_db), current_user
     ).first()
 
 
+# Sin require_permiso("tipos_descuento.ver") a propósito en la lectura —
+# catálogo no sensible, leído como referencia desde otros roles (ej. matriz
+# de Pagos). Sigue gateando crear/editar y el ítem del navbar. Ver AGENTS.md.
 @router.get("/", response_model=list[TipoDescuentoResponse])
 def listar(
     id_tipo_programa: int | None = Query(None),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("tipos_descuento.ver")),
 ):
     query = db.query(TipoDescuento)
     if id_tipo_programa is not None:
@@ -92,7 +94,7 @@ def listar(
 
 
 @router.get("/{id}", response_model=TipoDescuentoResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("tipos_descuento.ver"))):
+def obtener(id: int, db: Session = Depends(get_db)):
     tipo = _cargar_con_relations(
         db.query(TipoDescuento).filter(TipoDescuento.id_tipo_descuento == id)
     ).first()

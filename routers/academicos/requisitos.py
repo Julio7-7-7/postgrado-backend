@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from database import get_db
-from dependencies import require_permiso
+from dependencies import get_current_user, require_permiso
 from models.requisito import Requisito
 from schemas.requisito import RequisitoCreate, RequisitoUpdate, RequisitoResponse
 from schemas.auth import UserResponse
@@ -31,8 +31,11 @@ def crear(data: RequisitoCreate, db: Session = Depends(get_db), current_user: Us
     db.refresh(nuevo)
     return nuevo
 
+# Sin require_permiso("requisitos.ver") a propósito en la lectura —
+# catálogo no sensible, leído como referencia desde otros roles. Sigue
+# gateando crear/editar y el ítem del navbar. Ver AGENTS.md.
 @router.get("/", response_model=list[RequisitoResponse])
-def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("requisitos.ver"))):
+def listar(db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     return db.query(Requisito).all()
 
 @router.get("/{id}", response_model=RequisitoResponse)
