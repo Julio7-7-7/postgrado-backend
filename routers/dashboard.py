@@ -28,7 +28,7 @@ router = APIRouter(
 
 
 @router.get("/stats")
-def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("dashboard.ver"))):
     hoy = date.today()
     total_programas = db.query(func.count(Programa.id_programa)).scalar() or 0
     total_docentes = db.query(func.count(Docente.id_docente)).scalar() or 0
@@ -91,7 +91,7 @@ def stats(db: Session = Depends(get_db), current_user: UserResponse = Depends(re
 
 
 @router.get("/atencion")
-def atencion(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def atencion(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("dashboard.ver"))):
     """Conteos accionables para el panel 'Requiere tu atención' del dashboard:
     todo lo que ya está listo para que un admin actúe hoy (no simples totales)."""
     solicitudes_pendientes = db.query(func.count(Solicitud.id_solicitud)).filter(
@@ -119,7 +119,7 @@ def atencion(db: Session = Depends(get_db), current_user: UserResponse = Depends
 
 
 @router.get("/documentacion-pendiente")
-def documentacion_pendiente_ediciones(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def documentacion_pendiente_ediciones(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("dashboard.ver"))):
     """IDs de programa_version_edicion que tienen al menos un documento
     'entregado' sin revisar — para resaltar esas tarjetas en el índice de
     Documentación cuando se llega desde el panel 'Requiere tu atención'."""
@@ -136,7 +136,7 @@ def _fecha_iso(f) -> str | None:
 
 
 @router.get("/cronograma")
-def cronograma(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programas.ver"))):
+def cronograma(db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("dashboard.ver"))):
     """Módulos de todas las ediciones activas (no finalizadas) con días
     restantes hasta su inicio/fin para el cronograma del dashboard."""
     hoy = date.today()
