@@ -214,6 +214,15 @@ def seed():
             "dashboard.ver",
             "alumnos.ver", "alumnos.editar",
             "pagos.ver", "pagos.registrar", "pagos.anular",
+            # programas.ver/versiones.ver: Informe Económico (informe-economico.ts)
+            # arma su cascada Programa->Versión->Edición con ProgramaService.getAll()
+            # y ProgramaVersionService.getAll(), guardados con estos permisos en el
+            # backend — sin ellos, GET /programas y /programas-version devuelven 403
+            # y la página le quedaba sin cargar a Adm Contable (bug real 2026-09-28).
+            # Efecto secundario conocido: al tener programas.ver, nav.config.ts
+            # también le muestra el ítem "Programas" (solo lectura, sin crear/editar).
+            "programas.ver",
+            "versiones.ver",
             "ediciones.ver",
             "tipos_descuento.ver",
             "carreras.ver",
