@@ -55,7 +55,7 @@ def listar_requisitos(
 def agregar_requisito(
     data: SolicitudRequisitoCreate,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("tipos_solicitud.editar")),
 ):
     tipo = db.query(TipoSolicitud).filter(TipoSolicitud.id_tipo_solicitud == data.id_tipo_solicitud).first()
     if not tipo:
@@ -96,7 +96,7 @@ def cambiar_estado(
     id_config: int,
     body: dict = {},
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.editar")),
+    current_user: UserResponse = Depends(require_permiso("tipos_solicitud.editar")),
 ):
     config = db.query(SolicitudRequisito).filter(
         SolicitudRequisito.id_solicitud_requisito == id_config
