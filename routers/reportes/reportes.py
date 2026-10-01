@@ -356,8 +356,8 @@ def _deudores_snapshot(
     }
 
 
-@router.get("/economico")
-def reporte_economico(
+@router.get("/economico/ingresos")
+def reporte_economico_ingresos(
     desde: str | None = Query(None),
     hasta: str | None = Query(None),
     id_carrera: int | None = Query(None),
@@ -369,19 +369,59 @@ def reporte_economico(
     current_user: UserResponse = Depends(require_permiso("reportes.ver")),
 ):
     d, h = _validar_rango(desde, hasta)
-    ingresos = _ingresos(db, d, h, id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion)
+    return {
+        "desde": str(d),
+        "hasta": str(h),
+        "filtro": _filtro_devuelto(id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion),
+        "ingresos": _ingresos(db, d, h, id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion),
+    }
+
+
+@router.get("/economico/deuda")
+def reporte_economico_deuda(
+    desde: str | None = Query(None),
+    hasta: str | None = Query(None),
+    id_carrera: int | None = Query(None),
+    id_modalidad_academica: int | None = Query(None),
+    id_programa: int | None = Query(None),
+    id_version: int | None = Query(None),
+    id_edicion: int | None = Query(None),
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("reportes.ver")),
+):
+    d, h = _validar_rango(desde, hasta)
     deudores = _deudores_snapshot(db, id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion)
     return {
         "desde": str(d),
         "hasta": str(h),
         "filtro": _filtro_devuelto(id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion),
-        "ingresos": ingresos,
         "deuda": {
             "total": deudores["deuda_total"],
             "cantidad_deudores": deudores["cantidad_deudores"],
             "por_programa": deudores["deuda_por_programa"],
         },
         "deudores_por_carrera": deudores["por_carrera"],
+    }
+
+
+@router.get("/economico/deudores")
+def reporte_economico_deudores(
+    desde: str | None = Query(None),
+    hasta: str | None = Query(None),
+    id_carrera: int | None = Query(None),
+    id_modalidad_academica: int | None = Query(None),
+    id_programa: int | None = Query(None),
+    id_version: int | None = Query(None),
+    id_edicion: int | None = Query(None),
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("reportes.ver")),
+):
+    d, h = _validar_rango(desde, hasta)
+    deudores = _deudores_snapshot(db, id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion)
+    return {
+        "desde": str(d),
+        "hasta": str(h),
+        "filtro": _filtro_devuelto(id_carrera, id_modalidad_academica, id_programa, id_version, id_edicion),
         "deudores": deudores["deudores"],
     }
 
