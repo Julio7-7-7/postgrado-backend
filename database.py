@@ -7,6 +7,8 @@ import os
 ENV = os.getenv("APP_ENV", "local")
 load_dotenv(".env.prod" if ENV == "production" else ".env")
 DATABASE_URL = os.getenv("DATABASE_URL")
+if DATABASE_URL:
+    DATABASE_URL = DATABASE_URL.strip()
 if not DATABASE_URL:
     if ENV == "production":
         raise RuntimeError(
