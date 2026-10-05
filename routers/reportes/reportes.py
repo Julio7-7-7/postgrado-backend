@@ -348,10 +348,14 @@ def _deudores_snapshot(
         "deuda_total": round(deuda_total, 2),
         "cantidad_deudores": len(deudores),
         "deuda_por_programa": [{"programa": k, "deuda": v} for k, v in sorted(deuda_por_programa.items())],
-        "por_carrera": [
-            {"carrera": k, "deuda": v["deuda"], "cantidad": v["cantidad"], "deudores": v["deudores"]}
-            for k, v in por_carrera.items()
-        ],
+        "por_carrera": sorted(
+            (
+                {"carrera": k, "deuda": v["deuda"], "cantidad": v["cantidad"], "deudores": v["deudores"]}
+                for k, v in por_carrera.items()
+            ),
+            key=lambda g: g["deuda"],
+            reverse=True,
+        ),
         "deudores": deudores,
     }
 
