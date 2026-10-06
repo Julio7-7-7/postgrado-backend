@@ -8,10 +8,9 @@ from models.rol import Rol
 from models.alumno import Alumno
 from models.docente import Docente
 from models.administrativo import Administrativo
-from models.persona import Persona
 from schemas.auth import (
     LoginRequest, SelectRolRequest, TokenResponse, UserResponse,
-    MeResponse, LoginStep1Response, RegistroRequest,
+    MeResponse, LoginStep1Response,
     CambiarPasswordRequest,
 )
 from dependencies import (
@@ -60,99 +59,6 @@ def login(data: LoginRequest, request: Request, db: Session = Depends(get_db)):
         email=usuario.email,
         roles=roles,
     )
-
-
-@router.post("/registro", response_model=TokenResponse, status_code=201)
-def registro(data: RegistroRequest, request: Request, db: Session = Depends(get_db)):
-    check_rate_limit(request)
-    if data.honeypot:
-        record_failed_attempt(request)
-        raise HTTPException(status_code=400, detail="Registro inválido")
-
-    email_normalized = data.email.strip().lower()
-
-    existing = db.query(Usuario).filter(Usuario.email == email_normalized).first()
-    if existing:
-        record_failed_attempt(request)
-        raise HTTPException(status_code=400, detail="Ya existe una cuenta con ese correo electrónico")
-
-    ci_norm = data.ci.strip() if data.ci else None
-    pasaporte_norm = data.pasaporte.strip().upper() if data.pasaporte else None
-
-    persona_duplicada = None
-    if ci_norm:
-        persona_duplicada = db.query(Persona).filter(Persona.ci == ci_norm).first()
-    if not persona_duplicada and pasaporte_norm:
-        persona_duplicada = db.query(Persona).filter(Persona.pasaporte == pasaporte_norm).first()
-    if persona_duplicada:
-        record_failed_attempt(request)
-        raise HTTPException(
-            status_code=400,
-            detail="Ya existe una persona registrada con ese CI o pasaporte — contactá al administrador",
-        )
-
-    rol_alumno = db.query(Rol).filter(Rol.nombre == "alumno").first()
-    if not rol_alumno:
-        raise HTTPException(status_code=500, detail="Rol 'alumno' no encontrado en el sistema")
-
-    try:
-        usuario = Usuario(
-            email=email_normalized,
-            password_hash=pwd_context.hash(data.password),
-            activo=True,
-        )
-        db.add(usuario)
-        db.flush()
-
-        db.add(UsuarioRol(id_usuario=usuario.id_usuario, id_rol=rol_alumno.id_rol))
-
-        persona = Persona(
-            ci=ci_norm,
-            pasaporte=pasaporte_norm,
-            nombre=data.nombre.strip().title() if data.nombre else "Pendiente",
-            apellido=data.apellido.strip().title() if data.apellido else "Pendiente",
-            expedido=data.expedido.value if data.expedido else None,
-            fecha_nacimiento=data.fecha_nacimiento,
-            genero=data.genero.value if data.genero else None,
-            celular=data.celular.strip() if data.celular else None,
-            correo=email_normalized,
-            direccion=data.direccion.strip() if data.direccion else None,
-            id_usuario=usuario.id_usuario,
-        )
-        db.add(persona)
-        db.flush()
-
-        db.add(Alumno(
-            id_persona=persona.id_persona,
-            numero_registro=data.numero_registro.strip() if data.numero_registro else None,
-        ))
-
-        db.commit()
-        db.refresh(usuario)
-    except Exception:
-        db.rollback()
-        raise HTTPException(status_code=500, detail="Error al crear la cuenta")
-
-    permisos = _obtener_permisos(db, rol_alumno.id_rol)
-    id_profile, profile_type = _obtener_profile_info(db, usuario, "alumno")
-    roles_disponibles = _obtener_roles_usuario(db, usuario.id_usuario)
-
-    user_resp = UserResponse(
-        id_usuario=usuario.id_usuario,
-        email=usuario.email,
-        activo=usuario.activo,
-        rol=rol_alumno.nombre,
-        id_rol=rol_alumno.id_rol,
-        id_profile=id_profile,
-        profile_type=profile_type,
-        must_change_password=usuario.must_change_password,
-        permisos=permisos,
-        roles=roles_disponibles,
-        password_changed_at=usuario.password_changed_at,
-    )
-
-    token = create_access_token({"id_usuario": usuario.id_usuario, "id_rol": rol_alumno.id_rol})
-    return TokenResponse(access_token=token, user=user_resp)
 
 
 @router.post("/seleccionar-rol", response_model=TokenResponse)
