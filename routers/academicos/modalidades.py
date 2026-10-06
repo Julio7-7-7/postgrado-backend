@@ -11,8 +11,11 @@ from schemas.auth import UserResponse
 router = APIRouter(
     prefix="/modalidades-academicas",
     tags=["Modalidades Academicas"],
-    dependencies=[Depends(get_current_user)]
 )
+# Sin dependencies=[Depends(get_current_user)] a nivel router — crear/editar
+# ya están protegidos cada uno con su propio require_permiso (que depende de
+# get_current_user igual), y listar/obtener necesitan ser legibles sin login
+# para la postulación pública (routers/auth/postulacion.py).
 
 def _cargar_con_relations(query):
     return query.options(

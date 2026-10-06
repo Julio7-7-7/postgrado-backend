@@ -286,16 +286,38 @@ def _load_con_detalle(solicitudes, db):
     return items
 
 
-@router.post("/solicitar", response_model=SolicitudResponse, status_code=201)
-def solicitar(
-    data: SolicitudCreate = Body(...),
-    db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(get_current_user),
-):
-    if current_user.profile_type != "alumno" or not current_user.id_profile:
-        raise HTTPException(status_code=400, detail="El usuario actual no es un alumno")
+def _solicitud_a_response(solicitud: Solicitud, tipo_codigo: str, db: Session) -> SolicitudResponse:
+    return SolicitudResponse(
+        id_solicitud=solicitud.id_solicitud,
+        id_tipo_solicitud=solicitud.id_tipo_solicitud,
+        tipo_codigo=tipo_codigo,
+        id_alumno=solicitud.id_alumno,
+        id_detalle_origen=solicitud.id_detalle_origen,
+        estado=solicitud.estado,
+        motivo=solicitud.motivo,
+        motivo_rechazo=solicitud.motivo_rechazo,
+        created_at=solicitud.created_at,
+        updated_at=solicitud.updated_at,
+        docs_completados=sum(1 for d in solicitud.documentos if d.url_documento),
+        docs_total=len(solicitud.documentos),
+        documentos=_build_docs_response(solicitud.documentos, db),
+        incorporacion=SolicitudIncorporacionResponse.model_validate(solicitud.incorporacion) if solicitud.incorporacion else None,
+        migracion=SolicitudMigracionResponse.model_validate(solicitud.migracion) if solicitud.migracion else None,
+    )
 
-    alumno_id = current_user.id_profile
+
+def _crear_solicitud_interna(
+    alumno_id: int, data: SolicitudCreate, db: Session, permitir_no_en_curso: bool = False
+) -> tuple[Solicitud, str]:
+    """Núcleo de la creación de Solicitud, sin asumir current_user — lo usan
+    tanto el endpoint autenticado (/solicitar) como la postulación pública
+    (routers/auth/postulacion.py), que todavía no tiene Usuario en ese punto.
+
+    permitir_no_en_curso: la postulación pública usa SIEMPRE este camino
+    (Solicitud + revisión de documentos), incluso para una edición que
+    todavía no arrancó — el alumno autenticado para ese caso tiene el atajo
+    de auto-inscribir (sin esta revisión), pero un postulante público nunca
+    debe tener ese atajo: todo postulante público pasa por revisión."""
     tipo_codigo, id_origen = _determinar_tipo(alumno_id, data.id_programa_version_edicion, db)
 
     tipo = db.query(TipoSolicitud).filter(TipoSolicitud.codigo == tipo_codigo).first()
@@ -308,10 +330,13 @@ def solicitar(
         ).first()
         if not pve:
             raise HTTPException(status_code=404, detail="Edición no encontrada")
-        if pve.estado != "en_curso":
+        estados_validos = ("en_curso", "programado", "reprogramado") if permitir_no_en_curso else ("en_curso",)
+        if pve.estado not in estados_validos:
             raise HTTPException(
                 status_code=400,
                 detail="La solicitud de incorporación solo está disponible para ediciones en curso"
+                if not permitir_no_en_curso else
+                "Esta edición ya no admite nuevas postulaciones"
             )
         if not data.id_modalidad_academica:
             raise HTTPException(status_code=400, detail="Se requiere modalidad académica")
@@ -442,23 +467,20 @@ def solicitar(
     _verificar_solicitud_completa(solicitud.id_solicitud, db)
     db.refresh(solicitud)
 
-    return SolicitudResponse(
-        id_solicitud=solicitud.id_solicitud,
-        id_tipo_solicitud=solicitud.id_tipo_solicitud,
-        tipo_codigo=tipo_codigo,
-        id_alumno=solicitud.id_alumno,
-        id_detalle_origen=solicitud.id_detalle_origen,
-        estado=solicitud.estado,
-        motivo=solicitud.motivo,
-        motivo_rechazo=solicitud.motivo_rechazo,
-        created_at=solicitud.created_at,
-        updated_at=solicitud.updated_at,
-        docs_completados=sum(1 for d in solicitud.documentos if d.url_documento),
-        docs_total=len(solicitud.documentos),
-        documentos=_build_docs_response(solicitud.documentos, db),
-        incorporacion=SolicitudIncorporacionResponse.model_validate(solicitud.incorporacion) if solicitud.incorporacion else None,
-        migracion=SolicitudMigracionResponse.model_validate(solicitud.migracion) if solicitud.migracion else None,
-    )
+    return solicitud, tipo_codigo
+
+
+@router.post("/solicitar", response_model=SolicitudResponse, status_code=201)
+def solicitar(
+    data: SolicitudCreate = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(get_current_user),
+):
+    if current_user.profile_type != "alumno" or not current_user.id_profile:
+        raise HTTPException(status_code=400, detail="El usuario actual no es un alumno")
+
+    solicitud, tipo_codigo = _crear_solicitud_interna(current_user.id_profile, data, db)
+    return _solicitud_a_response(solicitud, tipo_codigo, db)
 
 
 @router.post("/crear-admin", response_model=SolicitudConDetalle, status_code=201)
@@ -1518,6 +1540,43 @@ def rechazar(
     return items[0]
 
 
+def _obtener_solicitud_con_docs(id_solicitud: int, db: Session) -> Solicitud:
+    solicitud = db.query(Solicitud).options(
+        joinedload(Solicitud.documentos),
+        joinedload(Solicitud.incorporacion),
+        joinedload(Solicitud.migracion),
+    ).filter(
+        Solicitud.id_solicitud == id_solicitud
+    ).first()
+    if not solicitud:
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+    return solicitud
+
+
+def _subir_documento_interna(
+    solicitud: Solicitud, id_doc: int, url_documento: str, id_usuario_subio: int | None, db: Session
+) -> Solicitud:
+    if solicitud.estado not in ESTADOS_SOLICITUD_ACTIVA:
+        raise HTTPException(status_code=400, detail="Solo se pueden subir documentos a solicitudes en curso")
+
+    doc = next((d for d in solicitud.documentos if d.id_solicitud_documento == id_doc), None)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Documento no encontrado en esta solicitud")
+
+    if not url_documento:
+        raise HTTPException(status_code=400, detail="Se requiere url_documento")
+
+    url = guardar_documento_base64(url_documento, "solicitudes")
+    doc.url_documento = url
+    doc.estado = "entregado"
+    doc.fecha_entrega = date.today()
+    doc.subido_por_id_usuario = id_usuario_subio
+    db.commit()
+    _verificar_solicitud_completa(solicitud.id_solicitud, db)
+    db.refresh(solicitud)
+    return solicitud
+
+
 @router.patch("/{id_solicitud}/documentos/{id_doc}/subir", response_model=SolicitudResponse)
 def subir_documento(
     id_solicitud: int,
@@ -1532,60 +1591,20 @@ def subir_documento(
     if not es_admin and not es_alumno:
         raise HTTPException(status_code=400, detail="No tienes permiso para subir documentos")
 
-    solicitud = db.query(Solicitud).options(
-        joinedload(Solicitud.documentos),
-        joinedload(Solicitud.incorporacion),
-        joinedload(Solicitud.migracion),
-    ).filter(
-        Solicitud.id_solicitud == id_solicitud
-    ).first()
-    if not solicitud:
-        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
-
-    if solicitud.estado not in ESTADOS_SOLICITUD_ACTIVA:
-        raise HTTPException(status_code=400, detail="Solo se pueden subir documentos a solicitudes en curso")
+    solicitud = _obtener_solicitud_con_docs(id_solicitud, db)
 
     if not es_admin and solicitud.id_alumno != current_user.id_profile:
         raise HTTPException(status_code=403, detail="Esta solicitud no te pertenece")
 
-    doc = next((d for d in solicitud.documentos if d.id_solicitud_documento == id_doc), None)
-    if not doc:
-        raise HTTPException(status_code=404, detail="Documento no encontrado en esta solicitud")
-
-    url_documento = body.get("url_documento", "")
-    if not url_documento:
-        raise HTTPException(status_code=400, detail="Se requiere url_documento")
-
-    url = guardar_documento_base64(url_documento, "solicitudes")
-    doc.url_documento = url
-    doc.estado = "entregado"
-    doc.fecha_entrega = date.today()
-    doc.subido_por_id_usuario = current_user.id_usuario
-    db.commit()
-    _verificar_solicitud_completa(solicitud.id_solicitud, db)
-    db.refresh(solicitud)
+    solicitud = _subir_documento_interna(
+        solicitud, id_doc, body.get("url_documento", ""), current_user.id_usuario, db
+    )
 
     tipo_codigo = db.query(TipoSolicitud.codigo).filter(
         TipoSolicitud.id_tipo_solicitud == solicitud.id_tipo_solicitud
     ).scalar()
 
-    return SolicitudResponse(
-        id_solicitud=solicitud.id_solicitud,
-        id_tipo_solicitud=solicitud.id_tipo_solicitud,
-        tipo_codigo=tipo_codigo or "",
-        id_alumno=solicitud.id_alumno,
-        id_detalle_origen=solicitud.id_detalle_origen,
-        estado=solicitud.estado,
-        motivo=solicitud.motivo,
-        motivo_rechazo=solicitud.motivo_rechazo,
-        created_at=solicitud.created_at,
-        updated_at=solicitud.updated_at,
-        docs_completados=sum(1 for d in solicitud.documentos if d.url_documento),
-        docs_total=len(solicitud.documentos),
-        documentos=_build_docs_response(solicitud.documentos, db),
-        incorporacion=SolicitudIncorporacionResponse.model_validate(solicitud.incorporacion) if solicitud.incorporacion else None,
-        migracion=SolicitudMigracionResponse.model_validate(solicitud.migracion) if solicitud.migracion else None,
-    )
+    return _solicitud_a_response(solicitud, tipo_codigo or "", db)
 
 
 @router.patch("/{id_solicitud}/documentos/{id_doc}/quitar", response_model=SolicitudResponse)
