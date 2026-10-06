@@ -313,7 +313,10 @@ def buscar_postulantes(
 
 
 @router.get("/{id}", response_model=ProgramaVersionEdicionResponse)
-def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
+def obtener(id: int, db: Session = Depends(get_db)):
+    # Sin get_current_user a propósito — la postulación pública necesita leer
+    # el detalle de la edición antes de que exista cuenta. Mismo criterio que
+    # /activas (ya pública) en este mismo router.
     pve = query_base(db).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == id
     ).first()

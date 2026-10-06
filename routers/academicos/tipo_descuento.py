@@ -12,8 +12,10 @@ from schemas.auth import UserResponse
 router = APIRouter(
     prefix="/tipos-descuento",
     tags=["Tipos de Descuento"],
-    dependencies=[Depends(get_current_user)]
 )
+# Sin dependencies=[Depends(get_current_user)] a nivel router — ver el mismo
+# comentario en modalidades.py (crear/editar siguen protegidos por su propio
+# require_permiso; listar/obtener quedan públicos para la postulación).
 
 def _cargar_con_relations(query):
     return query.options(
