@@ -1,5 +1,6 @@
 from datetime import datetime, date
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
+from schemas.enums import GeneroEnum, ExpedidoEnum
 
 
 class SolicitudCreate(BaseModel):
@@ -11,6 +12,44 @@ class SolicitudCreate(BaseModel):
     motivo: str | None = None
     url_documento: str = ""
     id_requisito: int | None = None
+
+
+class PostulacionCreate(BaseModel):
+    """Postulación pública (sin login): datos de persona + la solicitud de
+    incorporación en un solo paso. No lleva password — la cuenta se asigna
+    recién cuando adm_informático acepta la documentación (ver
+    routers/auth/postulacion.py)."""
+    # datos personales
+    email: str | None = None
+    ci: str | None = None
+    pasaporte: str | None = None
+    nombre: str
+    apellido: str
+    numero_registro: str | None = None
+    expedido: ExpedidoEnum | None = None
+    fecha_nacimiento: date | None = None
+    genero: GeneroEnum | None = None
+    celular: str | None = None
+    direccion: str | None = None
+    honeypot: str | None = None
+    turnstile_token: str | None = None
+    # solicitud de incorporación
+    id_programa_version_edicion: int
+    id_modalidad_academica: int
+    id_carrera: int | None = None
+    id_tipo_descuento: int | None = None
+    motivo: str | None = None
+
+    @model_validator(mode="after")
+    def validar_documento(self):
+        if not self.ci and not self.pasaporte:
+            raise ValueError("Debe proporcionar al menos CI o pasaporte")
+        return self
+
+
+class PostulacionDocumentoCreate(BaseModel):
+    token: str
+    url_documento: str
 
 
 class AprobarSolicitudRequest(BaseModel):
@@ -43,6 +82,15 @@ class DocumentoSolicitudResponse(BaseModel):
     subido_por: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class PostulacionResponse(BaseModel):
+    id_solicitud: int
+    token: str
+    estado: str
+    docs_completados: int
+    docs_total: int
+    documentos: list[DocumentoSolicitudResponse]
 
 
 class SolicitudIncorporacionResponse(BaseModel):
