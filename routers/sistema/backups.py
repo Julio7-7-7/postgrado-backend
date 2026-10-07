@@ -8,13 +8,14 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from backups_service import (
-    BACKUP_DIR, crear_archivo_backup, registrar, aplicar_retencion, restaurar_backup,
+    BACKUP_DIR, INTERVALO_HORAS, RETENCION_MAX, crear_archivo_backup, registrar,
+    aplicar_retencion, restaurar_backup,
 )
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.backup import Backup
 from schemas.auth import UserResponse
-from schemas.backup import BackupResponse, ImportarBackupResponse
+from schemas.backup import BackupConfigResponse, BackupResponse, ImportarBackupResponse
 
 
 def _ruta_segura(ruta_guardada: str) -> Path:
@@ -43,6 +44,16 @@ def listar_backups(
     db: Session = Depends(get_db),
 ):
     return db.query(Backup).order_by(Backup.created_at.desc()).all()
+
+
+@router.get("/config", response_model=BackupConfigResponse)
+def obtener_config(
+    current_user: UserResponse = Depends(require_permiso("backups.ver")),
+):
+    """Config real de automatización (BACKUP_INTERVAL_HOURS / BACKUP_RETENCION del .env).
+    Solo lectura: se cambia en el entorno y requiere reiniciar el backend, no hay endpoint
+    de escritura a propósito (ver discusión en AGENTS.md / sesión de diseño de /backups)."""
+    return BackupConfigResponse(intervalo_horas=INTERVALO_HORAS, retencion_max=RETENCION_MAX)
 
 
 @router.post("/generar", response_model=BackupResponse)
