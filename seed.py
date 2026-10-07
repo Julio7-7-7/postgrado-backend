@@ -339,6 +339,20 @@ def seed():
         for codigo, faltan in huecos.items():
             print(f"  ⚠ {nombre_rol} tiene '{codigo}' pero no {faltan}, que necesita para funcionar")
 
+    # Verificación final: hace explícito y ruidoso cualquier gap entre la lista
+    # de permisos del código y lo que efectivamente quedó en la BD. Esto existe
+    # porque pasó en producción (2026-10-07): corrieron el seed y "permisos.ver"
+    # seguía mostrando menos de los esperados — sin esto, la discrepancia era
+    # invisible hasta que alguien pegaba contra un endpoint y recibía un 403.
+    codigos_en_bd = {p.codigo for p in db.query(Permiso).all()}
+    codigos_esperados = set(permisos)
+    faltantes_en_bd = codigos_esperados - codigos_en_bd
+    if faltantes_en_bd:
+        print(f"  ❌ FALTAN {len(faltantes_en_bd)}/{len(codigos_esperados)} permisos en la BD tras sembrar: {sorted(faltantes_en_bd)}")
+        print("     Esto NO debería pasar — revisar si el seed se está corriendo contra la BD/código correctos.")
+    else:
+        print(f"  ✅ Los {len(codigos_esperados)} permisos del código están en la BD.")
+
     modalidad_ed_continua = db.query(ModalidadAcademica).filter(
         ModalidadAcademica.nombre_modalidad == "Educación Continua"
     ).first()
