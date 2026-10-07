@@ -20,3 +20,8 @@ class ImportarBackupResponse(BaseModel):
     ok: bool
     mensaje: str
     backup_previo_id: int | None = None
+
+
+class BackupConfigResponse(BaseModel):
+    intervalo_horas: int
+    retencion_max: int

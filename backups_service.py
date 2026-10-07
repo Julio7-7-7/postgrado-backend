@@ -20,6 +20,7 @@ BASE_DIR = Path(__file__).resolve().parent
 MEDIA_ROOT = BASE_DIR / "media"
 BACKUP_DIR = BASE_DIR / "backups"
 RETENCION_MAX = int(os.getenv("BACKUP_RETENCION", "30"))
+INTERVALO_HORAS = int(os.getenv("BACKUP_INTERVAL_HOURS", "24"))
 
 
 def parse_db_url(url: str) -> dict:
