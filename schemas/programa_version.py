@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 from schemas.programa import ProgramaResponse
+from schemas.tipo_programa import EstadoEnum
 
 class ProgramaVersionBase(BaseModel):
     id_programa: int
@@ -8,6 +9,7 @@ class ProgramaVersionBase(BaseModel):
     descripcion: str | None = None
     foto: str | None = None
     vigente: bool = True
+    estado: EstadoEnum = EstadoEnum.activo
 
 class ProgramaVersionCreate(ProgramaVersionBase):
     pass
@@ -17,6 +19,7 @@ class ProgramaVersionUpdate(BaseModel):
     descripcion: str | None = None
     foto: str | None = None
     vigente: bool | None = None
+    estado: EstadoEnum | None = None
 
 class ProgramaVersionResponse(ProgramaVersionBase):
     id_programa_version: int
