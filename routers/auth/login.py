@@ -76,7 +76,7 @@ def seleccionar_rol(data: SelectRolRequest, request: Request, db: Session = Depe
             detail="Rol no válido para este usuario",
         )
 
-    if not usuario_rol.rol_activo:
+    if not usuario_rol.rol_activo or usuario_rol.rol.estado != "activo":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Este rol se encuentra desactivado",
