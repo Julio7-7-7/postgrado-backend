@@ -11,7 +11,7 @@ class ModuloBase(BaseModel):
     id_programa_version: int
     sigla: str
     nombre_modulo: str
-    horas_teoricas: int
+    horas_academicas: int
     horas_practicas: int
     descripcion: str | None = None
     estado: EstadoModuloEnum = EstadoModuloEnum.activo
@@ -33,7 +33,7 @@ class ModuloBase(BaseModel):
         return v.strip().title()
 
 class ModuloCreate(ModuloBase):
-    @field_validator("horas_teoricas", "horas_practicas")
+    @field_validator("horas_academicas", "horas_practicas")
     @classmethod
     def validar_positivos(cls, v):
         if v <= 0:
@@ -44,7 +44,7 @@ class ModuloUpdate(BaseModel):
     id_programa_version: int | None = None
     sigla: str | None = None
     nombre_modulo: str | None = None
-    horas_teoricas: int | None = None
+    horas_academicas: int | None = None
     horas_practicas: int | None = None
     descripcion: str | None = None
     estado: EstadoModuloEnum | None = None
@@ -69,7 +69,7 @@ class ModuloUpdate(BaseModel):
             raise ValueError("El nombre no puede superar 200 caracteres")
         return v.strip().title()
 
-    @field_validator("horas_teoricas", "horas_practicas")
+    @field_validator("horas_academicas", "horas_practicas")
     @classmethod
     def validar_positivos(cls, v):
         if v is None:
@@ -80,7 +80,6 @@ class ModuloUpdate(BaseModel):
 
 class ModuloResponse(ModuloBase):
     id_modulo: int
-    horas_academicas: int
     creditos: int
     programa_version: ProgramaVersionResponse
     created_at: datetime
