@@ -9,6 +9,7 @@ from models.programa_version import ProgramaVersion
 from models.programa import Programa
 from models.tipo_programa import TipoPrograma
 from models.modulo import Modulo
+from models.disposicion_horas import DisposicionHoras
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
@@ -191,6 +192,30 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
             status_code=400,
             detail="No se puede crear la edición porque la versión no tiene módulos activos. Cree al menos un módulo activo primero."
         )
+
+    # Mínimo de créditos exigido por el reglamento del tipo de programa (si
+    # está configurado) — se valida acá, al lanzar la edición, porque es el
+    # momento en que la versión "se congela" (sus módulos quedan bloqueados).
+    # No aplica a ediciones históricas: son backfill de datos reales ya
+    # dictados, no se les puede exigir retroactivamente una norma nueva.
+    if not data.es_historico:
+        disposicion = db.query(DisposicionHoras).filter(
+            DisposicionHoras.id_tipo_programa == tipo.id_tipo_programa,
+            DisposicionHoras.estado == "activo",
+        ).first()
+        if disposicion and disposicion.creditos_minimos:
+            total_creditos = sum(m.creditos for m in modulos)
+            if total_creditos < disposicion.creditos_minimos:
+                db.rollback()
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Los módulos activos de esta versión suman {total_creditos} créditos, "
+                        f"pero el tipo de programa '{tipo.nombre}' exige un mínimo de "
+                        f"{disposicion.creditos_minimos} créditos para lanzar una edición. "
+                        f"Agregá o ajustá módulos antes de continuar."
+                    ),
+                )
 
     for orden, modulo in enumerate(modulos, start=1):
         detalle = DetalleProgramaModulo(
