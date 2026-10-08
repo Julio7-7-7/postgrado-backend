@@ -12,6 +12,8 @@ from models.modulo import Modulo
 from models.programa_version import ProgramaVersion
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.disposicion_horas import DisposicionHoras
+from models.horario import Horario
+from routers.academicos.horarios import calcular_horas_cubiertas
 from schemas.detalle_programa_modulo import DetalleProgramaModuloCreate, DetalleProgramaModuloUpdate, DetalleProgramaModuloResponse, ReordenarRequest
 from schemas.auth import UserResponse
 from routers._edition_state import actualizar_estado_edicion
@@ -384,6 +386,28 @@ def editar(id: int, data: DetalleProgramaModuloUpdate, db: Session = Depends(get
             status_code=400,
             detail=f"La fecha de fin del módulo ({fecha_fin_mod.strftime('%d/%m/%Y')}) no puede ser posterior a la fecha de fin de la edición ({edicion.fecha_fin.strftime('%d/%m/%Y')})"
         )
+
+    # Validar que el horario armado cubra las horas académicas del módulo —
+    # solo si ya hay franjas cargadas (si todavía no se armó el horario, no
+    # hay nada que validar acá todavía). No es retroactivo: solo corre
+    # cuando efectivamente se están fijando/cambiando las fechas.
+    if fecha_ini_mod and fecha_fin_mod:
+        horarios_activos = db.query(Horario).filter(
+            Horario.id_detalle_programa_modulo == id,
+            Horario.estado != "cancelado",
+        ).all()
+        if horarios_activos:
+            horas_cubiertas = calcular_horas_cubiertas(horarios_activos, fecha_ini_mod, fecha_fin_mod)
+            horas_requeridas = detalle.modulo.horas_academicas
+            if horas_cubiertas < horas_requeridas:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"El horario cubre {horas_cubiertas:g} de las {horas_requeridas} horas académicas "
+                        f"requeridas entre {fecha_ini_mod.strftime('%d/%m/%Y')} y {fecha_fin_mod.strftime('%d/%m/%Y')}. "
+                        f"Agregá más franjas o extendé el rango de fechas."
+                    ),
+                )
 
     if estado_changed or inicio_changed or fin_changed:
         if estado_changed:
