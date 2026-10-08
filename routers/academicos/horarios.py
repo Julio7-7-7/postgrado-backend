@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
@@ -13,6 +15,46 @@ router = APIRouter(
     tags=["Horarios"],
     dependencies=[Depends(get_current_user)]
 )
+
+DIA_WEEKDAY = {
+    "lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3,
+    "viernes": 4, "sabado": 5, "domingo": 6,
+}
+
+
+def _horas_de_franja(hora_ini, hora_fin) -> float:
+    ini = hora_ini.hour * 60 + hora_ini.minute
+    fin = hora_fin.hour * 60 + hora_fin.minute
+    return (fin - ini) / 60
+
+
+def horas_por_dia_semana(horarios: list[Horario]) -> dict[int, float]:
+    """Suma las horas de franja de cada Horario activo, agrupadas por día de
+    la semana (0=lunes..6=domingo) — un patrón semanal recurrente, sin fecha
+    concreta todavía."""
+    resultado: dict[int, float] = {}
+    for h in horarios:
+        if h.estado == "cancelado":
+            continue
+        dow = DIA_WEEKDAY[h.dia]
+        resultado[dow] = resultado.get(dow, 0) + _horas_de_franja(h.hora_ini, h.hora_fin)
+    return resultado
+
+
+def calcular_horas_cubiertas(horarios: list[Horario], fecha_inicio: date, fecha_fin: date) -> float:
+    """Cuenta cuántas veces cae cada día programado entre fecha_inicio y
+    fecha_fin (ambas inclusive) y suma sus horas — días corridos reales, no
+    semanas completas aproximadas."""
+    por_dia = horas_por_dia_semana(horarios)
+    if not por_dia:
+        return 0.0
+    total = 0.0
+    d = fecha_inicio
+    while d <= fecha_fin:
+        total += por_dia.get(d.weekday(), 0)
+        d += timedelta(days=1)
+    return total
+
 
 def query_detail(db):
     return db.query(Horario).options(

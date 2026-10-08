@@ -11,6 +11,9 @@ from models.contratacion_docente import ContratacionDocente
 from models.modulo import Modulo
 from models.programa_version import ProgramaVersion
 from models.programa_version_edicion import ProgramaVersionEdicion
+from models.disposicion_horas import DisposicionHoras
+from models.horario import Horario
+from routers.academicos.horarios import calcular_horas_cubiertas
 from schemas.detalle_programa_modulo import DetalleProgramaModuloCreate, DetalleProgramaModuloUpdate, DetalleProgramaModuloResponse, ReordenarRequest
 from schemas.auth import UserResponse
 from routers._edition_state import actualizar_estado_edicion
@@ -22,7 +25,22 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)]
 )
 
-DURACION_MINIMA_DIAS = 30
+def _dias_minimos_modulo(detalle: DetalleProgramaModulo, db: Session) -> int:
+    """Piso de días corridos de calendario (fecha_fin - fecha_inicio) para un
+    módulo, según la disposición de horas ACTIVA del tipo de programa al que
+    pertenece — reemplaza al viejo DURACION_MINIMA_DIAS global, ahora
+    configurable por tipo de programa (ver models/disposicion_horas.py)."""
+    id_tipo_programa = detalle.programa_version_edicion.programa_version.programa.id_tipo_programa
+    disposicion = db.query(DisposicionHoras).filter(
+        DisposicionHoras.id_tipo_programa == id_tipo_programa,
+        DisposicionHoras.estado == "activo",
+    ).first()
+    if not disposicion:
+        raise HTTPException(
+            status_code=400,
+            detail="Configurá primero la disposición de horas para este tipo de programa",
+        )
+    return disposicion.dias_minimos_modulo
 
 ESTADOS_CON_MOTIVO = {"reprogramado"}
 MOTIVO_AUTO_EN_CURSO = "Cambiado a estado en curso por fechas"
@@ -208,7 +226,7 @@ def reordenar(data: ReordenarRequest, db: Session = Depends(get_db), current_use
         if d.estado in ("programado", "reprogramado") and nuevo_inicio and nuevo_inicio < hoy:
             duracion = (nuevo_fin - nuevo_inicio).days if nuevo_fin else 0
             nuevo_inicio = hoy
-            nuevo_fin = hoy + timedelta(days=max(duracion, DURACION_MINIMA_DIAS))
+            nuevo_fin = hoy + timedelta(days=max(duracion, _dias_minimos_modulo(d, db)))
 
         if d.fecha_inicio == nuevo_inicio and d.fecha_fin == nuevo_fin:
             continue
@@ -326,12 +344,14 @@ def editar(id: int, data: DetalleProgramaModuloUpdate, db: Session = Depends(get
 
     estado_changed = estado_solicitado is not None and estado_solicitado != detalle.estado
 
+    dias_minimos = _dias_minimos_modulo(detalle, db)
+
     # Auto-fechas al pasar a en_curso
     if estado_solicitado == "en_curso" and estado_changed:
         if fecha_inicio is None:
             fecha_inicio = date.today()
         if fecha_fin is None:
-            fecha_fin = fecha_inicio + timedelta(days=DURACION_MINIMA_DIAS)
+            fecha_fin = fecha_inicio + timedelta(days=dias_minimos)
 
     inicio_changed = fecha_inicio is not None and fecha_inicio != detalle.fecha_inicio
     fin_changed = fecha_fin is not None and fecha_fin != detalle.fecha_fin
@@ -344,10 +364,10 @@ def editar(id: int, data: DetalleProgramaModuloUpdate, db: Session = Depends(get
     # Validar duración mínima si hay fechas
     if fecha_inicio and fecha_fin:
         diff = (fecha_fin - fecha_inicio).days
-        if diff < DURACION_MINIMA_DIAS:
+        if diff < dias_minimos:
             raise HTTPException(
                 status_code=400,
-                detail=f"La duración mínima del módulo es de {DURACION_MINIMA_DIAS} días (actual: {diff})"
+                detail=f"La duración mínima del módulo es de {dias_minimos} días (actual: {diff})"
             )
 
     # Validar que las fechas del módulo estén dentro del rango de la edición
@@ -366,6 +386,28 @@ def editar(id: int, data: DetalleProgramaModuloUpdate, db: Session = Depends(get
             status_code=400,
             detail=f"La fecha de fin del módulo ({fecha_fin_mod.strftime('%d/%m/%Y')}) no puede ser posterior a la fecha de fin de la edición ({edicion.fecha_fin.strftime('%d/%m/%Y')})"
         )
+
+    # Validar que el horario armado cubra las horas académicas del módulo —
+    # solo si ya hay franjas cargadas (si todavía no se armó el horario, no
+    # hay nada que validar acá todavía). No es retroactivo: solo corre
+    # cuando efectivamente se están fijando/cambiando las fechas.
+    if fecha_ini_mod and fecha_fin_mod:
+        horarios_activos = db.query(Horario).filter(
+            Horario.id_detalle_programa_modulo == id,
+            Horario.estado != "cancelado",
+        ).all()
+        if horarios_activos:
+            horas_cubiertas = calcular_horas_cubiertas(horarios_activos, fecha_ini_mod, fecha_fin_mod)
+            horas_requeridas = detalle.modulo.horas_academicas
+            if horas_cubiertas < horas_requeridas:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"El horario cubre {horas_cubiertas:g} de las {horas_requeridas} horas académicas "
+                        f"requeridas entre {fecha_ini_mod.strftime('%d/%m/%Y')} y {fecha_fin_mod.strftime('%d/%m/%Y')}. "
+                        f"Agregá más franjas o extendé el rango de fechas."
+                    ),
+                )
 
     if estado_changed or inicio_changed or fin_changed:
         if estado_changed:
