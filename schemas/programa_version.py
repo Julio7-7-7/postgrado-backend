@@ -27,6 +27,9 @@ class ProgramaVersionResponse(ProgramaVersionBase):
     codigo_compuesto: str | None = None
     programa: ProgramaResponse
     ediciones_count: int = 0
+    ediciones_total: int = 0
+    horas_totales: int = 0
+    creditos_totales: int = 0
     created_at: datetime
     updated_at: datetime
 

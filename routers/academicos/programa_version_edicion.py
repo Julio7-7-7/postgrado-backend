@@ -217,11 +217,18 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
                     ),
                 )
 
+    # Cada módulo hereda la modalidad de la edición al crearse (atajo para no
+    # tener que setearla módulo por módulo) — queda guardada como valor propio
+    # del módulo, así que un cambio posterior de modalidad en la edición NO
+    # se propaga retroactivamente, y el módulo puede seguir editándose
+    # individualmente (ver detalle_programa_modulo.py) para los casos reales
+    # donde un módulo puntual se dicta distinto al resto de la edición.
     for orden, modulo in enumerate(modulos, start=1):
         detalle = DetalleProgramaModulo(
             id_programa_version_edicion=nueva.id_programa_version_edicion,
             id_modulo=modulo.id_modulo,
             orden=orden,
+            modalidad=nueva.modalidad,
             estado="finalizado" if data.es_historico else "programado"
         )
         db.add(detalle)
