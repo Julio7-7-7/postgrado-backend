@@ -141,9 +141,10 @@ def actualizar_estado_auto(detalle: DetalleProgramaModulo, db: Session) -> bool:
 
 @router.post("/", response_model=DetalleProgramaModuloResponse, status_code=201)
 def crear(data: DetalleProgramaModuloCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programacion_modulo.crear"))):
-    if not db.query(ProgramaVersionEdicion).filter(
+    edicion = db.query(ProgramaVersionEdicion).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == data.id_programa_version_edicion
-    ).first():
+    ).first()
+    if not edicion:
         raise HTTPException(status_code=400, detail="La edición especificada no existe")
     if not db.query(Modulo).filter(Modulo.id_modulo == data.id_modulo).first():
         raise HTTPException(status_code=400, detail="El módulo especificado no existe")
@@ -153,7 +154,12 @@ def crear(data: DetalleProgramaModuloCreate, db: Session = Depends(get_db), curr
     ).first()
     if orden_existente:
         raise HTTPException(status_code=400, detail=f"Ya existe un módulo con orden {data.orden} en esta edición")
-    nuevo = DetalleProgramaModulo(**data.model_dump())
+    datos = data.model_dump()
+    # Mismo criterio que al lanzar la edición completa: si no se especifica
+    # modalidad propia, el módulo hereda la de la edición en vez de quedar null.
+    if datos.get("modalidad") is None:
+        datos["modalidad"] = edicion.modalidad
+    nuevo = DetalleProgramaModulo(**datos)
     db.add(nuevo)
     db.flush()
     actualizar_estado_auto(nuevo, db)
