@@ -78,6 +78,23 @@ def verificar_solapamiento(db, id_detalle, dia, hora_ini, hora_fin, excluir_id=N
     if query.first():
         raise HTTPException(status_code=400, detail="El horario se solapa con otro horario existente en este módulo")
 
+def verificar_fecha_inicio(db: Session, id_detalle: int):
+    """El horario es un patrón semanal recurrente ('todos los lunes'), sin
+    fecha concreta — sin una fecha_inicio del módulo no hay desde cuándo
+    contar, y calcular_horas_cubiertas no tiene de dónde arrancar. fecha sin
+    horario sí es válido (se puede cargar el horario después); horario sin
+    fecha no, por eso esto solo exige fecha_inicio, nunca al revés."""
+    detalle = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == id_detalle
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Módulo de la edición no encontrado")
+    if not detalle.fecha_inicio:
+        raise HTTPException(
+            status_code=400,
+            detail="Establecé primero la fecha de inicio del módulo antes de cargar su horario.",
+        )
+
 def verificar_docente(db: Session, id_detalle: int, dia: str, hora_ini, hora_fin, excluir_id: int = None):
     contratacion = db.query(ContratacionDocente).filter(
         ContratacionDocente.id_detalle_modulo == id_detalle,
@@ -116,6 +133,7 @@ def verificar_docente(db: Session, id_detalle: int, dia: str, hora_ini, hora_fin
 
 @router.post("/", response_model=HorarioResponse, status_code=201)
 def crear(data: HorarioCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("horarios.crear"))):
+    verificar_fecha_inicio(db, data.id_detalle_programa_modulo)
     verificar_solapamiento(db, data.id_detalle_programa_modulo, data.dia, data.hora_ini, data.hora_fin)
     verificar_docente(db, data.id_detalle_programa_modulo, data.dia, data.hora_ini, data.hora_fin)
     nuevo = Horario(**data.model_dump())
