@@ -100,7 +100,10 @@ def _verificar_formalizacion_automatica(id_contratacion: int, db: Session):
     if not docs:
         return
 
-    if all(d.estado == "aceptado" for d in docs):
+    # El código de oferta lo carga Anzio días después de iniciada la
+    # contratación — aunque ya estén todos los documentos aceptados, no se
+    # formaliza hasta que esté cargado (ver AGENTS.md / modelo).
+    if all(d.estado == "aceptado" for d in docs) and contratacion.codigo_oferta:
         contratacion.estado = "formalizado"
         db.commit()
 
