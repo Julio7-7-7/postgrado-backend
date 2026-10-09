@@ -241,8 +241,23 @@ def editar(id: int, data: ContratacionDocenteUpdate, db: Session = Depends(get_d
         for key, value in data.model_dump(exclude_unset=True).items():
             setattr(contratacion, key, value)
 
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail="Ese código de oferta ya está en uso por otra contratación.",
+            )
         db.refresh(contratacion)
+
+        if "codigo_oferta" in data.model_dump(exclude_unset=True):
+            # Si los documentos ya estaban todos aceptados y solo faltaba el
+            # código, cargarlo ahora puede formalizar la contratación sin
+            # esperar un nuevo evento de aprobación de documento.
+            from routers.docentes.documentos_control import _verificar_formalizacion_automatica
+            _verificar_formalizacion_automatica(id, db)
+
         return query_base(db).filter(
             ContratacionDocente.id_contratacion == id
         ).first()

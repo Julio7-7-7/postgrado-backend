@@ -25,6 +25,7 @@ class ContratacionDocenteUpdate(BaseModel):
     fecha_inicio: date | None = None
     fecha_fin: date | None = None
     estado: ContratacionEstadoEnum | None = None
+    codigo_oferta: str | None = None
 
 
 class ContratacionDocenteResponse(ContratacionDocenteBase):
@@ -32,6 +33,7 @@ class ContratacionDocenteResponse(ContratacionDocenteBase):
     fecha_inicio: date | None = None
     fecha_fin: date | None = None
     estado: ContratacionEstadoEnum
+    codigo_oferta: str | None = None
     docente: DocenteResponse
     id_programa: int = 0
     programa_nombre: str = ""
