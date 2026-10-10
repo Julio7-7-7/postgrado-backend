@@ -31,10 +31,10 @@ def _inicializar_docs_para_contratacion(contratacion_id: int, db: Session) -> bo
     """Inicializa control_documentacion_contratacion para una contratación.
 
     Arma de una sola vez el checklist plano de requisitos exigidos para el
-    tipo de programa (sin etapas ni orden forzado — mismo patrón que
-    generar_control_documentacion() para estudiantes). Retorna True si se
-    inicializó, False si no hay requisitos configurados o ya existían
-    documentos.
+    tipo de programa, en el orden configurado en /ruta-documental-docentes
+    (sin etapas — mismo patrón que generar_control_documentacion() para
+    estudiantes). Retorna True si se inicializó, False si no hay requisitos
+    configurados o ya existían documentos.
     """
     from models.detalle_programa_modulo import DetalleProgramaModulo
     from models.programa_version_edicion import ProgramaVersionEdicion
@@ -67,7 +67,7 @@ def _inicializar_docs_para_contratacion(contratacion_id: int, db: Session) -> bo
     requisitos_ids = [
         r[0] for r in db.query(TipoProgramaRequisito.id_requisito).filter(
             TipoProgramaRequisito.id_tipo_programa == pv.programa.id_tipo_programa
-        ).all()
+        ).order_by(TipoProgramaRequisito.orden).all()
     ]
     if not requisitos_ids:
         return False

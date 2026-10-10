@@ -462,15 +462,15 @@ def seed():
         print("  🔄 Requisito (descuento): Media Beca UAGRM")
 
     tipos_programa_data = [
-        {"nombre": "Diplomado", "duracion_minima_meses": 6},
-        {"nombre": "Maestría", "duracion_minima_meses": 18},
-        {"nombre": "Curso", "duracion_minima_meses": 3},
+        {"nombre": "Diplomado", "duracion_minima_dias": 180},
+        {"nombre": "Maestría", "duracion_minima_dias": 540},
+        {"nombre": "Curso", "duracion_minima_dias": 90},
     ]
     tipos_programa = {}
     for tp_data in tipos_programa_data:
         tp = db.query(TipoPrograma).filter(TipoPrograma.nombre == tp_data["nombre"]).first()
         if not tp:
-            tp = TipoPrograma(nombre=tp_data["nombre"], duracion_minima_meses=tp_data["duracion_minima_meses"], estado="activo")
+            tp = TipoPrograma(nombre=tp_data["nombre"], duracion_minima_dias=tp_data["duracion_minima_dias"], estado="activo")
             db.add(tp)
             db.commit()
             db.refresh(tp)
