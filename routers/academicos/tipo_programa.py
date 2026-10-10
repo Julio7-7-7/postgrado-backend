@@ -40,7 +40,7 @@ def crear(data: TipoProgramaCreate, db: Session = Depends(get_db), current_user:
         nombre=data.nombre,
         estado=data.estado,
         cupo_minimo=data.cupo_minimo,
-        duracion_minima_meses=data.duracion_minima_meses,
+        duracion_minima_dias=data.duracion_minima_dias,
     )
     db.add(nuevo)
     db.commit()

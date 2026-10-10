@@ -96,15 +96,13 @@ def validar_fechas(fecha_inicio: date | None, fecha_fin: date | None, tipo: Tipo
                 detail="La fecha de fin debe ser posterior a la fecha de inicio"
             )
 
-        if not es_historico and tipo.duracion_minima_meses:
-            diff_meses = (fecha_fin.year - fecha_inicio.year) * 12 + (fecha_fin.month - fecha_inicio.month)
-            if fecha_fin.day < fecha_inicio.day:
-                diff_meses -= 1
+        if not es_historico and tipo.duracion_minima_dias:
+            diff_dias = (fecha_fin - fecha_inicio).days
 
-            if diff_meses < tipo.duracion_minima_meses:
+            if diff_dias < tipo.duracion_minima_dias:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"La duración mínima para este tipo de programa ({tipo.nombre}) es de {tipo.duracion_minima_meses} mes(es)"
+                    detail=f"La duración mínima para este tipo de programa ({tipo.nombre}) es de {tipo.duracion_minima_dias} día(s)"
                 )
 
 def validar_fecha_inicio_unica(db: Session, id_programa_version: int, fecha_inicio: date | None, excluir_id: int | None = None, *, es_historico: bool = False):
