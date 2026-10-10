@@ -5,7 +5,11 @@ from database import Base
 
 class TipoProgramaRequisito(Base):
     """Requisitos exigidos para contratar un docente de un tipo de programa
-    (lista plana, sin etapas — mismo shape que ModalidadRequisito)."""
+    (lista plana, sin etapas — mismo shape que ModalidadRequisito).
+
+    `orden` define la posición en la ruta documental: lo fija el frontend al
+    reordenar/agregar en /ruta-documental-docentes y determina en qué
+    secuencia se revisan los documentos de cada contratación."""
 
     __tablename__ = "tipo_programa_requisito"
 
@@ -19,4 +23,5 @@ class TipoProgramaRequisito(Base):
         ForeignKey("requisitos.id_requisito"),
         primary_key=True,
     )
+    orden = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)

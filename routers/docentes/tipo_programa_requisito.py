@@ -38,7 +38,12 @@ def sincronizar(
     current_user: UserResponse = Depends(require_permiso("contrataciones.editar")),
 ):
     """Reemplaza el conjunto completo de requisitos exigidos para contratar
-    un docente de este tipo de programa — lista plana, sin etapas."""
+    un docente de este tipo de programa — lista plana, sin etapas.
+
+    El orden de `data.requisitos` es significativo: fija el `orden` guardado
+    en la tabla de asociación, que a su vez determina la secuencia de
+    revisión de documentos en cada contratación (ver
+    _inicializar_docs_para_contratacion)."""
     tipo = db.query(TipoPrograma).filter(TipoPrograma.id_tipo_programa == id_tipo_programa).first()
     if not tipo:
         raise HTTPException(status_code=404, detail="Tipo de programa no encontrado")
@@ -47,14 +52,19 @@ def sincronizar(
         requisitos = db.query(Requisito).filter(Requisito.id_requisito.in_(data.requisitos)).all()
         if len(requisitos) != len(set(data.requisitos)):
             raise HTTPException(status_code=400, detail="Alguno de los requisitos no existe")
+        orden_ids = data.requisitos
     else:
-        requisitos = []
+        orden_ids = []
 
     db.query(TipoProgramaRequisito).filter(
         TipoProgramaRequisito.id_tipo_programa == id_tipo_programa
     ).delete()
-    for requisito in requisitos:
-        db.add(TipoProgramaRequisito(id_tipo_programa=id_tipo_programa, id_requisito=requisito.id_requisito))
+    for posicion, id_requisito in enumerate(orden_ids):
+        db.add(TipoProgramaRequisito(
+            id_tipo_programa=id_tipo_programa,
+            id_requisito=id_requisito,
+            orden=posicion,
+        ))
     db.commit()
 
     tipo = db.query(TipoPrograma).options(
