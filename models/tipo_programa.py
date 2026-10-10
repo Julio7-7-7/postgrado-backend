@@ -16,5 +16,8 @@ class TipoPrograma(Base):
 
     programas = relationship("Programa", back_populates="tipo_programa")
     modalidades = relationship("ModalidadAcademica", secondary="modalidad_tipo_programa", back_populates="tipos_programa")
-    requisitos_contratacion = relationship("Requisito", secondary="tipo_programa_requisito")
+    requisitos_contratacion = relationship(
+        "Requisito", secondary="tipo_programa_requisito",
+        order_by="TipoProgramaRequisito.orden",
+    )
 
