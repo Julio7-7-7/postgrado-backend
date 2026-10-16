@@ -54,3 +54,25 @@ def check_rate_limit_postulacion(request: Request):
             detail="Demasiadas postulaciones desde esta red. Probá de nuevo más tarde",
         )
     _postulacion_attempts[ip].append(now)
+
+
+# Mismo motivo que postulación: un registro exitoso también escribe Usuario+
+# Persona+Alumno, así que cuenta todo intento, no solo los fallidos (a
+# diferencia de check_rate_limit, pensado para fuerza bruta de login).
+_registro_attempts: dict[str, list[float]] = defaultdict(list)
+REGISTRO_MAX = 3
+REGISTRO_WINDOW_SECONDS = 3600
+
+
+def check_rate_limit_registro(request: Request):
+    if RATE_LIMIT_DISABLED:
+        return
+    ip = request.client.host if request.client else "unknown"
+    now = time.time()
+    _registro_attempts[ip] = [t for t in _registro_attempts[ip] if now - t < REGISTRO_WINDOW_SECONDS]
+    if len(_registro_attempts[ip]) >= REGISTRO_MAX:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados registros desde esta red. Probá de nuevo más tarde",
+        )
+    _registro_attempts[ip].append(now)
