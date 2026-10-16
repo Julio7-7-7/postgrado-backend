@@ -2,7 +2,9 @@ from datetime import date, timedelta
 from fastapi import HTTPException
 from pathlib import Path
 from sqlalchemy.orm import Session
+from PIL import Image
 import base64
+import io
 import math
 import uuid
 
@@ -20,6 +22,33 @@ MAGIC_BYTES: dict[str, bytes] = {
 FORMATOS_IMAGEN = {"jpeg", "jpg", "png", "gif", "webp"}
 FORMATOS_PDF = {"pdf"}
 FORMATOS_PERMITIDOS = FORMATOS_IMAGEN | FORMATOS_PDF
+
+FORMATOS_COMPRIMIBLES = {"jpeg", "jpg", "png", "webp"}  # gif queda afuera (multi-frame, Pillow lo rompe)
+LADO_MAX_IMAGEN = 1600  # px — de sobra para pantalla/impresión, las fotos de celular llegan a 3000-4000px
+
+
+def _comprimir_imagen(data: bytes, extension: str) -> bytes:
+    """Redimensiona y recomprime para ahorrar disco. Si algo falla (archivo
+    raro que pasó el chequeo de magic bytes pero Pillow no puede abrir),
+    devuelve el original tal cual — la compresión es una optimización, no
+    una validación, nunca debe bloquear una subida legítima."""
+    if extension not in FORMATOS_COMPRIMIBLES:
+        return data
+    try:
+        img = Image.open(io.BytesIO(data))
+        from PIL import ImageOps
+        img = ImageOps.exif_transpose(img)  # aplica la rotación real antes de guardar sin exif
+        if max(img.size) > LADO_MAX_IMAGEN:
+            img.thumbnail((LADO_MAX_IMAGEN, LADO_MAX_IMAGEN), Image.LANCZOS)
+        buffer = io.BytesIO()
+        fmt = "JPEG" if extension in ("jpeg", "jpg") else extension.upper()
+        if fmt == "JPEG" and img.mode in ("RGBA", "P"):
+            img = img.convert("RGB")
+        img.save(buffer, format=fmt, quality=82, optimize=True)
+        comprimido = buffer.getvalue()
+        return comprimido if len(comprimido) < len(data) else data
+    except Exception:
+        return data
 
 
 def _estimar_tamano(base64_str: str, max_bytes: int = MAX_FILE_SIZE) -> None:
@@ -66,6 +95,7 @@ def _decodificar_base64(data_url: str, extension: str, media_subdir: str) -> str
         _estimar_tamano(encoded)
         binary_data = base64.b64decode(encoded)
         _magic_bytes_valido(binary_data, extension)
+        binary_data = _comprimir_imagen(binary_data, extension)
         filename = f"{uuid.uuid4()}.{extension}"
         MEDIA_DIR = Path(__file__).parent.parent / "media" / media_subdir
         MEDIA_DIR.mkdir(parents=True, exist_ok=True)
