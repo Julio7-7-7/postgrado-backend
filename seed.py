@@ -277,7 +277,6 @@ def seed():
 
         "alumno": [
             "dashboard.ver",
-            "alumnos.ver",
             "notas.ver",
             "programas.ver",
             "versiones.ver",
