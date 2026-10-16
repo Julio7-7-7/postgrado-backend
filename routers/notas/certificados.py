@@ -225,7 +225,7 @@ def emitir_certificados(
         numero += 1
         db.add(cert)
         db.flush()
-        emitidos.append(_serializar_certificado(db, cert))
+        emitidos.append(_serializar_certificado(db, cert, d.alumno))
 
     db.commit()
     return {"emitidos": emitidos, "omitidos": omitidos}
@@ -241,8 +241,14 @@ def certificados_por_edicion(
         CertificadoNotas.id_programa_version_edicion == id_edicion
     ).order_by(CertificadoNotas.numero_certificado, CertificadoNotas.id_certificado).all()
 
+    alumno_ids = {c.id_alumno for c in certificados}
+    alumnos_map = {
+        a.id_alumno: a
+        for a in db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
+    } if alumno_ids else {}
+
     pve, _, programa = resolver_edicion(db, id_edicion)
-    return [_serializar_certificado(db, c, None, pve, programa) for c in certificados]
+    return [_serializar_certificado(db, c, alumnos_map.get(c.id_alumno), pve, programa) for c in certificados]
 
 
 @router.get("/{id_certificado}")
