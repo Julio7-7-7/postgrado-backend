@@ -14,7 +14,7 @@ class ExpedidoEnum(str, Enum):
     ch = "CH"
     oru = "OR"
     pt = "PT"
-    trj = "TRJ"
+    trj = "TJ"
     bn = "BN"
     pd = "PD"
 
