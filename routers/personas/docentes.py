@@ -92,6 +92,17 @@ def listar(estado: str | None = None, db: Session = Depends(get_db), current_use
         respuestas.append(r)
     return respuestas
 
+@router.get("/mi-perfil", response_model=DocenteResponse)
+def mi_perfil(db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
+    if current_user.profile_type != "docente" or not current_user.id_profile:
+        raise HTTPException(status_code=400, detail="El usuario actual no es un docente")
+    docente = db.query(Docente).filter(Docente.id_docente == current_user.id_profile).first()
+    if not docente:
+        raise HTTPException(status_code=404, detail="Perfil de docente no encontrado")
+    r = DocenteResponse.model_validate(docente)
+    r.tiene_modulos_activos = docente.id_docente in _ids_con_contratos(db)
+    return r
+
 @router.get("/{id}", response_model=DocenteResponse)
 def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("docentes.ver"))):
     docente = db.query(Docente).filter(Docente.id_docente == id).first()
