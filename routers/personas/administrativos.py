@@ -91,6 +91,15 @@ def listar(
     administrativos = query.order_by(Persona.apellido, Persona.nombre).all()
     return [_serializar(a) for a in administrativos]
 
+@router.get("/mi-perfil", response_model=AdministrativoResponse)
+def mi_perfil(db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
+    if current_user.profile_type != "administrativo" or not current_user.id_profile:
+        raise HTTPException(status_code=400, detail="El usuario actual no es un administrativo")
+    admin = db.query(Administrativo).filter(Administrativo.id_administrativo == current_user.id_profile).first()
+    if not admin:
+        raise HTTPException(status_code=404, detail="Perfil de administrativo no encontrado")
+    return _serializar(admin)
+
 @router.get("/{id}", response_model=AdministrativoResponse)
 def obtener(
     id: int,
