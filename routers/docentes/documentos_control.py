@@ -11,7 +11,10 @@ from schemas.control_documentacion_contratacion import (
     ControlDocContratacionResponse,
 )
 from schemas.auth import UserResponse
-from routers._utils import nombre_usuario
+from routers._utils import (
+    nombre_usuario, MAX_FILE_SIZE, FORMATOS_PERMITIDOS,
+    _magic_bytes_valido, _comprimir_imagen, _formato_bytes,
+)
 import uuid
 import os
 import logging
@@ -180,12 +183,26 @@ async def subir_documento(id: int, archivo: UploadFile = File(...), db: Session 
     if contratacion.estado in ("truncado", "formalizado"):
         raise HTTPException(status_code=400, detail="No se pueden subir documentos a una contratación truncada o formalizada")
 
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    ext = os.path.splitext(archivo.filename)[1] if archivo.filename else ".pdf"
-    filename = f"{uuid.uuid4()}{ext}"
-    filepath = os.path.join(UPLOAD_DIR, filename)
-
     content = await archivo.read()
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Archivo demasiado grande (~{_formato_bytes(len(content))}). "
+                   f"Máximo permitido: {_formato_bytes(MAX_FILE_SIZE)}.",
+        )
+
+    extension = (os.path.splitext(archivo.filename)[1].lstrip(".").lower() if archivo.filename else "") or "pdf"
+    if extension not in FORMATOS_PERMITIDOS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Formato no soportado: {extension}. Use: {', '.join(FORMATOS_PERMITIDOS)}",
+        )
+    _magic_bytes_valido(content, extension)
+    content = _comprimir_imagen(content, extension)
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    filename = f"{uuid.uuid4()}.{extension}"
+    filepath = os.path.join(UPLOAD_DIR, filename)
     with open(filepath, "wb") as f:
         f.write(content)
 
