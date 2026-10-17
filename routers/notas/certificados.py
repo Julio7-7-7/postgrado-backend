@@ -15,11 +15,12 @@ from models.programa_version_edicion import ProgramaVersionEdicion
 from routers.notas._builder_informes import (
     calcular_elegibilidad,
     datos_certificado,
+    contexto_certificados_batch,
     modulos_edicion,
     resolver_edicion,
     _es_educacion_continua,
 )
-from routers.notas.informes import _nombre_usuario
+from routers.notas.informes import _nombre_usuario, nombres_usuario_batch
 from schemas.auth import UserResponse
 from schemas.informe_notas import CertificadoEmitirRequest
 
@@ -48,9 +49,13 @@ def _contexto_dpa(datos) -> dict:
     return {"modalidad": modalidad, "carrera": carrera}
 
 
-def _serializar_certificado(db: Session, cert, alumno=None, edicion=None, programa=None) -> dict:
+def _serializar_certificado(db: Session, cert, alumno=None, edicion=None, programa=None, *, nombres_usuario: dict | None = None) -> dict:
     datos = _datos_efectivos(db, cert)
     base = _contexto_dpa(datos)
+    if nombres_usuario is not None:
+        emitido_por_nombre = nombres_usuario.get(cert.emitido_por) if cert.emitido_por else None
+    else:
+        emitido_por_nombre = _nombre_usuario(db, cert.emitido_por) if cert.emitido_por else None
     return {
         "id_certificado": cert.id_certificado,
         "id_alumno": cert.id_alumno,
@@ -58,7 +63,7 @@ def _serializar_certificado(db: Session, cert, alumno=None, edicion=None, progra
         "id_informe": cert.id_informe,
         "fecha_emision": str(cert.fecha_emision),
         "emitido_por": cert.emitido_por,
-        "emitido_por_nombre": _nombre_usuario(db, cert.emitido_por) if cert.emitido_por else None,
+        "emitido_por_nombre": emitido_por_nombre,
         "emitido_at": cert.emitido_at.isoformat() if cert.emitido_at else None,
         "procedencia": cert.procedencia,
         "numero_certificado": cert.numero_certificado,
@@ -113,6 +118,8 @@ def certificados_por_informe(
             pve, pv, programa = resolver_edicion(db, cert.id_programa_version_edicion)
             ediciones[cert.id_programa_version_edicion] = (pve, programa)
 
+    nombres_usuario = nombres_usuario_batch(db, {c.emitido_por for c in certificados if c.emitido_por})
+
     resultado = []
     for cert in certificados:
         pve, programa = ediciones.get(cert.id_programa_version_edicion, (None, None))
@@ -122,6 +129,7 @@ def certificados_por_informe(
             alumnos_map.get(cert.id_alumno),
             pve,
             programa,
+            nombres_usuario=nombres_usuario,
         ))
 
     return {"id_informe": id_informe, "certificados": resultado}
@@ -192,6 +200,10 @@ def emitir_certificados(
     numero = _siguiente_numero(db, data.id_programa_version_edicion)
     now = datetime.now(timezone.utc)
     procesados = set()
+    contexto = contexto_certificados_batch(db, data.id_programa_version_edicion, data.alumnos_ids)
+    # emitido_por es siempre current_user.id_usuario en este loop — una sola
+    # consulta de su nombre en vez de una por certificado emitido.
+    nombres_usuario = nombres_usuario_batch(db, {current_user.id_usuario})
 
     for id_alumno in data.alumnos_ids:
         if id_alumno in procesados:
@@ -214,7 +226,7 @@ def emitir_certificados(
             id_programa_version_edicion=data.id_programa_version_edicion,
             id_informe=None,
             fecha_emision=date.today(),
-            datos=datos_certificado(db, data.id_programa_version_edicion, id_alumno),
+            datos=datos_certificado(db, data.id_programa_version_edicion, id_alumno, contexto=contexto),
             procedencia="individual",
             emitido_por=current_user.id_usuario,
             emitido_at=now,
@@ -225,7 +237,7 @@ def emitir_certificados(
         numero += 1
         db.add(cert)
         db.flush()
-        emitidos.append(_serializar_certificado(db, cert, d.alumno))
+        emitidos.append(_serializar_certificado(db, cert, d.alumno, nombres_usuario=nombres_usuario))
 
     db.commit()
     return {"emitidos": emitidos, "omitidos": omitidos}
@@ -248,7 +260,11 @@ def certificados_por_edicion(
     } if alumno_ids else {}
 
     pve, _, programa = resolver_edicion(db, id_edicion)
-    return [_serializar_certificado(db, c, alumnos_map.get(c.id_alumno), pve, programa) for c in certificados]
+    nombres_usuario = nombres_usuario_batch(db, {c.emitido_por for c in certificados if c.emitido_por})
+    return [
+        _serializar_certificado(db, c, alumnos_map.get(c.id_alumno), pve, programa, nombres_usuario=nombres_usuario)
+        for c in certificados
+    ]
 
 
 @router.get("/{id_certificado}")

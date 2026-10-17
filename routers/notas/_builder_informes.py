@@ -318,21 +318,60 @@ def armar_contenido(db: Session, request: InformeNotasRequest) -> dict:
     }
 
 
-def datos_certificado(db: Session, id_edicion: int, id_alumno: int) -> dict | None:
-    """Snapshot congelado del alumno en la edición para el certificado de notas."""
+def contexto_certificados_batch(db: Session, id_edicion: int, alumno_ids: list) -> dict:
+    """Precarga compartida por TODOS los alumnos de una tanda de certificados
+    de la misma edición: resolver_edicion()/modulos_edicion() una sola vez
+    (antes se repetían por alumno, siempre con el mismo resultado), más los
+    DetalleProgramaAlumno y Nota de todos los alumnos en una sola consulta
+    cada uno. Pasar el resultado a datos_certificado(contexto=...)."""
     pve, pv, programa = resolver_edicion(db, id_edicion)
-    d = db.query(DetalleProgramaAlumno).filter(
-        DetalleProgramaAlumno.id_programa_version_edicion == id_edicion,
-        DetalleProgramaAlumno.id_alumno == id_alumno,
-    ).first()
-    if not d:
-        return None
-
     dmps = modulos_edicion(db, id_edicion)
-    nota_map = {
-        n.id_detalle_programa_modulo: float(n.nota)
-        for n in db.query(Nota).filter(Nota.id_detalle_programa_alumno == d.id_detalle_programa_alumno).all()
+
+    detalles = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion == id_edicion,
+        DetalleProgramaAlumno.id_alumno.in_(alumno_ids),
+    ).all() if alumno_ids else []
+    detalle_por_alumno = {d.id_alumno: d for d in detalles}
+
+    dpa_ids = [d.id_detalle_programa_alumno for d in detalles]
+    notas_por_dpa: dict[int, dict] = {}
+    if dpa_ids:
+        for n in db.query(Nota).filter(Nota.id_detalle_programa_alumno.in_(dpa_ids)).all():
+            notas_por_dpa.setdefault(n.id_detalle_programa_alumno, {})[n.id_detalle_programa_modulo] = float(n.nota)
+
+    return {
+        "pve": pve, "pv": pv, "programa": programa, "dmps": dmps,
+        "detalle_por_alumno": detalle_por_alumno, "notas_por_dpa": notas_por_dpa,
     }
+
+
+def datos_certificado(db: Session, id_edicion: int, id_alumno: int, *, contexto: dict | None = None) -> dict | None:
+    """Snapshot congelado del alumno en la edición para el certificado de
+    notas. Sin `contexto` (default), consulta por su cuenta — el
+    comportamiento de siempre, para un solo certificado. Con `contexto`
+    (ver contexto_certificados_batch), usa datos ya cargados por lote para
+    toda la tanda, sin repetir resolver_edicion/modulos_edicion/Nota por
+    cada alumno."""
+    if contexto is not None:
+        pve, pv, programa, dmps = contexto["pve"], contexto["pv"], contexto["programa"], contexto["dmps"]
+        d = contexto["detalle_por_alumno"].get(id_alumno)
+        if not d:
+            return None
+        nota_map = contexto["notas_por_dpa"].get(d.id_detalle_programa_alumno, {})
+    else:
+        pve, pv, programa = resolver_edicion(db, id_edicion)
+        d = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_programa_version_edicion == id_edicion,
+            DetalleProgramaAlumno.id_alumno == id_alumno,
+        ).first()
+        if not d:
+            return None
+
+        dmps = modulos_edicion(db, id_edicion)
+        nota_map = {
+            n.id_detalle_programa_modulo: float(n.nota)
+            for n in db.query(Nota).filter(Nota.id_detalle_programa_alumno == d.id_detalle_programa_alumno).all()
+        }
 
     modulos = []
     for dpm in dmps:

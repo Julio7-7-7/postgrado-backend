@@ -9,11 +9,12 @@ from dependencies import get_current_user, require_permiso
 from models.informe_notas import InformeNotas
 from models.certificado_notas import CertificadoNotas
 from models.usuario import Usuario
+from models.persona import Persona
 from schemas.auth import UserResponse
 from schemas.informe_notas import InformeNotasRequest
 from routers.notas._builder_informes import (
     armar_contenido, resolver_edicion, calcular_elegibilidad, datos_certificado,
-    _es_educacion_continua,
+    contexto_certificados_batch, _es_educacion_continua,
 )
 
 router = APIRouter(
@@ -68,6 +69,32 @@ def _nombre_usuario(db: Session, id_usuario: int) -> str | None:
     return None
 
 
+def nombres_usuario_batch(db: Session, ids_usuario: set) -> dict:
+    """Versión por lote de _nombre_usuario(): una sola consulta (con los 3
+    perfiles precargados) para todos los ids, en vez de una consulta por id
+    dentro de un loop — usar siempre que se serialice una LISTA (ej. varios
+    certificados), nunca para un solo registro."""
+    ids_usuario = {i for i in ids_usuario if i}
+    if not ids_usuario:
+        return {}
+    # Usuario.administrativo/.docente/.alumno son @property (delegan a
+    # Usuario.persona.*, ver models/usuario.py) — no son relationship, no se
+    # pueden pasar a joinedload directo. Precargamos vía Usuario.persona.
+    usuarios = db.query(Usuario).options(
+        joinedload(Usuario.persona).joinedload(Persona.administrativo),
+        joinedload(Usuario.persona).joinedload(Persona.docente),
+        joinedload(Usuario.persona).joinedload(Persona.alumno),
+    ).filter(Usuario.id_usuario.in_(ids_usuario)).all()
+    resultado: dict = {}
+    for usuario in usuarios:
+        for perfil in (usuario.administrativo, usuario.docente, usuario.alumno):
+            if perfil:
+                nombre = f"{perfil.apellido} {perfil.nombre}".strip()
+                resultado[usuario.id_usuario] = nombre if nombre else None
+                break
+    return resultado
+
+
 @router.post("/", status_code=201)
 def generar_informe(
     data: InformeNotasRequest,
@@ -113,13 +140,14 @@ def generar_informe(
     if es_final:
         numero = _siguiente_numero_certificado(db, data.id_programa_version_edicion)
         now = datetime.now(timezone.utc)
+        contexto = contexto_certificados_batch(db, data.id_programa_version_edicion, elegibles)
         for alumno_id in elegibles:
             db.add(CertificadoNotas(
                 id_alumno=alumno_id,
                 id_programa_version_edicion=data.id_programa_version_edicion,
                 id_informe=informe.id_informe,
                 fecha_emision=date.today(),
-                datos=datos_certificado(db, data.id_programa_version_edicion, alumno_id),
+                datos=datos_certificado(db, data.id_programa_version_edicion, alumno_id, contexto=contexto),
                 procedencia="informe",
                 emitido_por=current_user.id_usuario,
                 emitido_at=now,
