@@ -37,7 +37,10 @@ from schemas.solicitud import (
     CandidatoReincorporacion,
 )
 from schemas.auth import UserResponse
-from routers._utils import guardar_documento_base64, inferir_tipo_movimiento, resolver_modulo_inicio, nombre_usuario
+from routers._utils import (
+    guardar_documento_base64, inferir_tipo_movimiento, resolver_modulo_inicio,
+    nombre_usuario, nombres_usuarios_batch,
+)
 
 router = APIRouter(
     prefix="/solicitud",
@@ -52,12 +55,17 @@ router = APIRouter(
 ESTADOS_SOLICITUD_ACTIVA = ("pendiente", "borrador")
 
 
-def _build_docs_response(documentos, db):
-    req_ids = {d.id_requisito for d in documentos}
-    requisitos = db.query(Requisito).filter(
-        Requisito.id_requisito.in_(req_ids)
-    ).all() if req_ids else []
-    req_names = {r.id_requisito: r.nombre for r in requisitos}
+def _build_docs_response(documentos, db, *, req_names: dict | None = None, nombres_usuario: dict | None = None):
+    """Sin `req_names`/`nombres_usuario` (default), consulta por su cuenta —
+    el comportamiento de siempre, para una sola solicitud. Con ambos
+    cargados por lote (ver _load_con_detalle), no repite consultas por
+    cada solicitud de una lista."""
+    if req_names is None:
+        req_ids = {d.id_requisito for d in documentos}
+        requisitos = db.query(Requisito).filter(
+            Requisito.id_requisito.in_(req_ids)
+        ).all() if req_ids else []
+        req_names = {r.id_requisito: r.nombre for r in requisitos}
 
     return [
         DocumentoSolicitudResponse(
@@ -68,7 +76,11 @@ def _build_docs_response(documentos, db):
             estado=d.estado,
             fecha_entrega=d.fecha_entrega,
             subido_por_id_usuario=d.subido_por_id_usuario,
-            subido_por=nombre_usuario(db, d.subido_por_id_usuario),
+            subido_por=(
+                nombres_usuario.get(d.subido_por_id_usuario)
+                if nombres_usuario is not None
+                else nombre_usuario(db, d.subido_por_id_usuario)
+            ),
         )
         for d in documentos
     ]
@@ -235,6 +247,24 @@ def _load_con_detalle(solicitudes, db):
         for a in db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
     } if alumno_ids else {}
 
+    tipo_ids = {s.id_tipo_solicitud for s in solicitudes}
+    tipo_codigo_map = {
+        t.id_tipo_solicitud: t.codigo
+        for t in db.query(TipoSolicitud).filter(TipoSolicitud.id_tipo_solicitud.in_(tipo_ids)).all()
+    } if tipo_ids else {}
+
+    todos_documentos = [d for s in solicitudes for d in s.documentos]
+    req_ids = {d.id_requisito for d in todos_documentos}
+    req_names = {
+        r.id_requisito: r.nombre
+        for r in db.query(Requisito).filter(Requisito.id_requisito.in_(req_ids)).all()
+    } if req_ids else {}
+
+    usuario_ids = {s.creado_por_id_usuario for s in solicitudes if s.creado_por_id_usuario}
+    usuario_ids |= {s.revisado_por_id_usuario for s in solicitudes if s.revisado_por_id_usuario}
+    usuario_ids |= {d.subido_por_id_usuario for d in todos_documentos if d.subido_por_id_usuario}
+    nombres_usuario = nombres_usuarios_batch(db, usuario_ids)
+
     items = []
     for s in solicitudes:
         dpa = dpa_map.get(s.id_detalle_origen) if s.id_detalle_origen else None
@@ -252,9 +282,7 @@ def _load_con_detalle(solicitudes, db):
         items.append(SolicitudConDetalle(
             id_solicitud=s.id_solicitud,
             id_tipo_solicitud=s.id_tipo_solicitud,
-            tipo_codigo=db.query(TipoSolicitud.codigo).filter(
-                TipoSolicitud.id_tipo_solicitud == s.id_tipo_solicitud
-            ).scalar() or "",
+            tipo_codigo=tipo_codigo_map.get(s.id_tipo_solicitud, ""),
             id_alumno=s.id_alumno,
             alumno_nombre=alumno.nombre if alumno else None,
             alumno_apellido=alumno.apellido if alumno else None,
@@ -271,14 +299,14 @@ def _load_con_detalle(solicitudes, db):
             dpa_modulo_inicio=dpa.modulo_inicio if dpa else None,
             dpa_id_modulo_inicio=dpa.id_modulo_inicio if dpa else None,
             creado_por_id_usuario=s.creado_por_id_usuario,
-            creado_por=nombre_usuario(db, s.creado_por_id_usuario),
+            creado_por=nombres_usuario.get(s.creado_por_id_usuario),
             revisado_por_id_usuario=s.revisado_por_id_usuario,
-            revisado_por=nombre_usuario(db, s.revisado_por_id_usuario),
+            revisado_por=nombres_usuario.get(s.revisado_por_id_usuario),
             fecha_revision=s.fecha_revision,
             created_at=s.created_at,
             docs_completados=docs_completados,
             docs_total=docs_total,
-            documentos=_build_docs_response(s.documentos, db),
+            documentos=_build_docs_response(s.documentos, db, req_names=req_names, nombres_usuario=nombres_usuario),
             incorporacion=SolicitudIncorporacionResponse.model_validate(s.incorporacion) if s.incorporacion else None,
             migracion=SolicitudMigracionResponse.model_validate(s.migracion) if s.migracion else None,
         ))

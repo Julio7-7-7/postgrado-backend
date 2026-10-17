@@ -279,3 +279,30 @@ def nombre_usuario(db: Session, id_usuario: int | None) -> str | None:
         return f"{adm.nombre} {adm.apellido}".strip()
     usr = db.query(Usuario).filter(Usuario.id_usuario == id_usuario).first()
     return usr.email if usr else None
+
+
+def nombres_usuarios_batch(db: Session, ids_usuario: set) -> dict:
+    """Versión por lote de nombre_usuario(): dos consultas para todos los
+    ids en vez de hasta dos consultas por id. Usar siempre que se llame
+    nombre_usuario() dentro de un loop sobre una lista — armar el set de
+    ids antes del loop, resolver acá una sola vez, y leer del dict adentro."""
+    ids_usuario = {i for i in ids_usuario if i}
+    if not ids_usuario:
+        return {}
+    from models.usuario import Usuario
+    from models.administrativo import Administrativo
+    from models.persona import Persona
+    resultado: dict = {}
+    admins = (
+        db.query(Administrativo, Persona)
+        .join(Persona, Administrativo.id_persona == Persona.id_persona)
+        .filter(Persona.id_usuario.in_(ids_usuario))
+        .all()
+    )
+    for adm, persona in admins:
+        resultado[persona.id_usuario] = f"{adm.nombre} {adm.apellido}".strip()
+    faltan = ids_usuario - resultado.keys()
+    if faltan:
+        for u in db.query(Usuario).filter(Usuario.id_usuario.in_(faltan)).all():
+            resultado[u.id_usuario] = u.email
+    return resultado
