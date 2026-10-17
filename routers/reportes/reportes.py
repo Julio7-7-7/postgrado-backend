@@ -18,7 +18,7 @@ from models.programa import Programa
 from models.programa_version import ProgramaVersion
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.transaccion_pago import TransaccionPago
-from routers.pagos.matriz import _estado_financiero
+from routers.pagos.matriz import _estado_financiero, _PrefetchFinanciero
 from schemas.auth import UserResponse
 from schemas.enums import clasificar_nota, NotaCalificacion
 
@@ -285,11 +285,15 @@ def _deudores_snapshot(
     )
     edicion_por_id = {e.id_programa_version_edicion: e for e in ediciones}
 
-    modulos_por_edicion: dict[int, list] = {}
-    for e in ediciones:
-        modulos_por_edicion[e.id_programa_version_edicion] = db.query(DetalleProgramaModulo).filter(
-            DetalleProgramaModulo.id_programa_version_edicion == e.id_programa_version_edicion
-        ).order_by(DetalleProgramaModulo.orden).all()
+    modulos_por_edicion: dict[int, list] = {eid: [] for eid in edicion_ids}
+    todos_dpm = (
+        db.query(DetalleProgramaModulo)
+        .filter(DetalleProgramaModulo.id_programa_version_edicion.in_(edicion_ids))
+        .order_by(DetalleProgramaModulo.orden)
+        .all()
+    ) if edicion_ids else []
+    for dpm in todos_dpm:
+        modulos_por_edicion[dpm.id_programa_version_edicion].append(dpm)
 
     alumnos_ids = {d.id_alumno for d in detalles}
     alumnos = db.query(Alumno).filter(Alumno.id_alumno.in_(alumnos_ids)).all() if alumnos_ids else []
@@ -303,6 +307,7 @@ def _deudores_snapshot(
     deudores: list[dict] = []
     deuda_por_programa: dict[str, float] = {}
 
+    prefetch = _PrefetchFinanciero(db, [d.id_detalle_programa_alumno for d in detalles])
     for detalle in detalles:
         edicion = edicion_por_id.get(detalle.id_programa_version_edicion)
         if not edicion:
@@ -310,7 +315,7 @@ def _deudores_snapshot(
         dpm_list = modulos_por_edicion.get(edicion.id_programa_version_edicion, [])
         precio = float(edicion.precio or 0)
         matricula_monto = float(edicion.matricula or 0)
-        est = _estado_financiero(db, detalle, dpm_list, precio, matricula_monto)
+        est = _estado_financiero(db, detalle, dpm_list, precio, matricula_monto, prefetch=prefetch)
         total_esperado = est["matricula_esperado"] + est["total_esperado_cuotas"] + est["otros_pagado"]
         saldo = round(total_esperado - est["total_pagado"], 2)
         if saldo <= 0:
