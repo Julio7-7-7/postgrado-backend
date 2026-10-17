@@ -15,6 +15,7 @@ from routers._utils import (
     nombre_usuario, MAX_FILE_SIZE, FORMATOS_PERMITIDOS,
     _magic_bytes_valido, _comprimir_imagen, _formato_bytes,
 )
+from routers.media import MEDIA_ROOT
 import uuid
 import os
 import logging
@@ -27,7 +28,7 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
-UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "media", "contratos_doc")
+UPLOAD_DIR = str(MEDIA_ROOT / "contratos_doc")
 
 
 def _inicializar_docs_para_contratacion(contratacion_id: int, db: Session) -> bool:
