@@ -57,6 +57,17 @@ def _certificados_por_informe(db: Session, id_informe: int) -> int:
     ).count()
 
 
+def _certificados_por_informe_batch(db: Session, ids_informe: list[int]) -> dict[int, int]:
+    if not ids_informe:
+        return {}
+    return dict(
+        db.query(CertificadoNotas.id_informe, func.count(CertificadoNotas.id_certificado))
+        .filter(CertificadoNotas.id_informe.in_(ids_informe))
+        .group_by(CertificadoNotas.id_informe)
+        .all()
+    )
+
+
 def _nombre_usuario(db: Session, id_usuario: int) -> str | None:
     """Nombre y apellido de la persona asociada al usuario (administrativo, docente o alumno)."""
     usuario = db.query(Usuario).filter(Usuario.id_usuario == id_usuario).first()
@@ -219,8 +230,9 @@ def informes_por_edicion(
     informes = db.query(InformeNotas).filter(
         InformeNotas.id_programa_version_edicion == id_edicion
     ).order_by(InformeNotas.generado_at.desc()).all()
+    cert_counts = _certificados_por_informe_batch(db, [i.id_informe for i in informes])
     return [
-        _serializar_informe(i, _certificados_por_informe(db, i.id_informe))
+        _serializar_informe(i, cert_counts.get(i.id_informe, 0))
         for i in informes
     ]
 
