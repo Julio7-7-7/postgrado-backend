@@ -21,6 +21,22 @@ def _roles_de_persona(db: Session, persona: Persona) -> list[str]:
     ]
 
 
+def _roles_de_personas_batch(db: Session, personas: list[Persona]) -> dict[int, list[str]]:
+    """Versión por lote de _roles_de_persona(): una sola query para toda la
+    lista en vez de una por persona — usar siempre que se serialice una
+    LISTA (ej. resultados de /buscar), nunca para una sola persona."""
+    usuarios_ids = {p.id_usuario for p in personas if p.id_usuario}
+    roles: dict[int, list[str]] = {}
+    if not usuarios_ids:
+        return roles
+    for ur in db.query(UsuarioRol).options(joinedload(UsuarioRol.rol)).filter(
+        UsuarioRol.id_usuario.in_(usuarios_ids)
+    ).all():
+        if ur.rol:
+            roles.setdefault(ur.id_usuario, []).append(ur.rol.nombre)
+    return roles
+
+
 def _buscar_persona_existente(db: Session, ci: str | None, pasaporte: str | None, correo: str) -> Persona | None:
     if ci:
         p = db.query(Persona).filter(Persona.ci == ci).first()

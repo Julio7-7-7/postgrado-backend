@@ -9,7 +9,7 @@ from models.usuario import Usuario
 from models.contratacion_docente import ContratacionDocente
 from schemas.docente import DocenteCreate, DocenteUpdate, DocenteResponse, DocenteBuscarResponse
 from schemas.auth import UserResponse
-from routers.personas._persona_utils import resolver_o_crear_persona, _roles_de_persona
+from routers.personas._persona_utils import resolver_o_crear_persona, _roles_de_personas_batch
 
 router = APIRouter(
     prefix="/docentes",
@@ -34,6 +34,7 @@ def buscar_personas(
         Persona.correo.ilike(patron),
     )).order_by(Persona.apellido, Persona.nombre).limit(limit).all()
 
+    roles_map = _roles_de_personas_batch(db, personas)
     return [
         DocenteBuscarResponse(
             id_usuario=p.id_usuario,
@@ -44,7 +45,7 @@ def buscar_personas(
             apellido=p.apellido,
             genero=p.genero,
             celular=p.celular,
-            roles=_roles_de_persona(db, p),
+            roles=roles_map.get(p.id_usuario, []),
             es_docente=p.docente is not None,
             id_docente=p.docente.id_docente if p.docente else None,
         )
