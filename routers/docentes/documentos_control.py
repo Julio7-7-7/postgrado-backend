@@ -12,7 +12,7 @@ from schemas.control_documentacion_contratacion import (
 )
 from schemas.auth import UserResponse
 from routers._utils import (
-    nombre_usuario, MAX_FILE_SIZE, FORMATOS_PERMITIDOS,
+    nombres_usuarios_batch, MAX_FILE_SIZE, FORMATOS_PERMITIDOS,
     _magic_bytes_valido, _comprimir_imagen, _formato_bytes,
 )
 from routers.media import MEDIA_ROOT
@@ -120,10 +120,11 @@ def _cargar_con_relations(query):
 
 
 def _serializar_docs(db: Session, docs) -> list[dict]:
+    nombres = nombres_usuarios_batch(db, {d.revisado_por_id_usuario for d in docs if d.revisado_por_id_usuario})
     return [
         {
             **ControlDocContratacionResponse.model_validate(d).model_dump(),
-            "revisado_por": nombre_usuario(db, d.revisado_por_id_usuario),
+            "revisado_por": nombres.get(d.revisado_por_id_usuario),
         }
         for d in docs
     ]
