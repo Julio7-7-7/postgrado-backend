@@ -211,22 +211,26 @@ def asignar_permisos_batch(
     db: Session = Depends(get_db),
     _: UserResponse = Depends(require_permiso("roles.gestionar")),
 ):
+    rol_ids = {c.id_rol for c in data.cambios}
+    permiso_ids = {c.id_permiso for c in data.cambios}
+    roles_existentes = {r.id_rol for r in db.query(Rol.id_rol).filter(Rol.id_rol.in_(rol_ids)).all()}
+    permisos_existentes = {p.id_permiso for p in db.query(Permiso.id_permiso).filter(Permiso.id_permiso.in_(permiso_ids)).all()}
+    asignaciones_existentes = {
+        (rp.id_rol, rp.id_permiso): rp
+        for rp in db.query(RolesPermiso).filter(RolesPermiso.id_rol.in_(rol_ids)).all()
+    }
+
     procesados = 0
     errores = []
     for cambio in data.cambios:
-        rol = db.query(Rol).filter(Rol.id_rol == cambio.id_rol).first()
-        if not rol:
+        if cambio.id_rol not in roles_existentes:
             errores.append(f"Rol {cambio.id_rol} no existe")
             continue
-        permiso = db.query(Permiso).filter(Permiso.id_permiso == cambio.id_permiso).first()
-        if not permiso:
+        if cambio.id_permiso not in permisos_existentes:
             errores.append(f"Permiso {cambio.id_permiso} no existe")
             continue
 
-        existente = db.query(RolesPermiso).filter(
-            RolesPermiso.id_rol == cambio.id_rol,
-            RolesPermiso.id_permiso == cambio.id_permiso,
-        ).first()
+        existente = asignaciones_existentes.get((cambio.id_rol, cambio.id_permiso))
 
         if cambio.asignado and not existente:
             db.add(RolesPermiso(id_rol=cambio.id_rol, id_permiso=cambio.id_permiso))
