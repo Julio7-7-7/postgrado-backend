@@ -2007,12 +2007,28 @@ def destinos_recomendados(
         ProgramaVersionEdicion.id_programa_version_edicion.notin_(ediciones_alumno),
     ).order_by(ProgramaVersionEdicion.fecha_inicio.asc().nullslast()).all()
 
+    candidato_ids = [pve.id_programa_version_edicion for pve in candidatos]
+    dpms_dest_por_edicion: dict[int, list] = {}
+    if candidato_ids:
+        for d in db.query(DetalleProgramaModulo).filter(
+            DetalleProgramaModulo.id_programa_version_edicion.in_(candidato_ids)
+        ).all():
+            dpms_dest_por_edicion.setdefault(d.id_programa_version_edicion, []).append(d)
+
+    cupo_ocupado_por_edicion: dict[int, int] = {}
+    if candidato_ids:
+        for id_edicion, cupo in db.query(
+            DetalleProgramaAlumno.id_programa_version_edicion,
+            sql_func.count(DetalleProgramaAlumno.id_detalle_programa_alumno),
+        ).filter(
+            DetalleProgramaAlumno.id_programa_version_edicion.in_(candidato_ids),
+            DetalleProgramaAlumno.estado.notin_(["retirado", "observado"]),
+        ).group_by(DetalleProgramaAlumno.id_programa_version_edicion).all():
+            cupo_ocupado_por_edicion[id_edicion] = cupo
+
     destinos = []
     for pve in candidatos:
-        dpms_dest = db.query(DetalleProgramaModulo).filter(
-            DetalleProgramaModulo.id_programa_version_edicion == pve.id_programa_version_edicion
-        ).all()
-        dpm_dest_map = {d.id_modulo: d for d in dpms_dest}
+        dpm_dest_map = {d.id_modulo: d for d in dpms_dest_por_edicion.get(pve.id_programa_version_edicion, [])}
 
         coincidencias = []
         aprovechables = 0
@@ -2033,10 +2049,7 @@ def destinos_recomendados(
         total = len(pendientes)
         afinidad = round(100 * aprovechables / total) if total else 100
 
-        cupo_ocupado = db.query(sql_func.count(DetalleProgramaAlumno.id_detalle_programa_alumno)).filter(
-            DetalleProgramaAlumno.id_programa_version_edicion == pve.id_programa_version_edicion,
-            DetalleProgramaAlumno.estado.notin_(["retirado", "observado"]),
-        ).scalar() or 0
+        cupo_ocupado = cupo_ocupado_por_edicion.get(pve.id_programa_version_edicion, 0)
         cupo_disponible = (pve.cupo_maximo - cupo_ocupado) if pve.cupo_maximo is not None else None
 
         destinos.append(DestinoRecomendado(
