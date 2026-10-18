@@ -929,14 +929,18 @@ def transcript_pagos(
         dpm_list = db.query(DetalleProgramaModulo).filter(
             DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
         ).order_by(DetalleProgramaModulo.orden).all()
-        modulos_nombre = {}
-        for dpm in dpm_list:
-            mod = db.query(Modulo).filter(Modulo.id_modulo == dpm.id_modulo).first()
-            modulos_nombre[dpm.id_detalle_programa_modulo] = mod.nombre_modulo if mod else ""
+        modulos_nombre = {m["id_detalle_programa_modulo"]: m["nombre"] for m in _modulos_batch(db, dpm_list)}
         orden_por_id = {d.id_detalle_programa_modulo: d.orden for d in dpm_list}
 
+        movimientos = _cargar_movimientos(db, [detalle.id_detalle_programa_alumno])
+        nombres_usuario = _nombres_usuarios_batch(db, {
+            id_usuario
+            for _, t in movimientos
+            for id_usuario in (t.anulado_por_id_usuario, t.creado_por_id_usuario, t.cobrado_por_id_usuario)
+        })
+
         transacciones = []
-        for p, t in _cargar_movimientos(db, [detalle.id_detalle_programa_alumno]):
+        for p, t in movimientos:
             if t.id_transaccion not in {x["id_transaccion"] for x in transacciones}:
                 transacciones.append({
                     "id_transaccion": t.id_transaccion,
@@ -949,13 +953,13 @@ def transcript_pagos(
                     "estado": t.estado,
                     "motivo_anulacion": t.motivo_anulacion,
                     "anulado_fecha": t.anulado_fecha.isoformat() if t.anulado_fecha else None,
-                    "anulado_por": _nombre_usuario(db, t.anulado_por_id_usuario),
-                    "creado_por": _nombre_usuario(db, t.creado_por_id_usuario),
-                    "cobrado_por": _nombre_usuario(db, t.cobrado_por_id_usuario),
+                    "anulado_por": nombres_usuario.get(t.anulado_por_id_usuario),
+                    "creado_por": nombres_usuario.get(t.creado_por_id_usuario),
+                    "cobrado_por": nombres_usuario.get(t.cobrado_por_id_usuario),
                     "asignaciones": [],
                 })
         trans_by_id = {x["id_transaccion"]: x for x in transacciones}
-        for p, t in _cargar_movimientos(db, [detalle.id_detalle_programa_alumno]):
+        for p, t in movimientos:
             trans_by_id[t.id_transaccion]["asignaciones"].append({
                 "id_pago": p.id_pago,
                 "id_detalle_programa_modulo": p.id_detalle_programa_modulo,
