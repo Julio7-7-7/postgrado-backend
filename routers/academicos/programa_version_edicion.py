@@ -18,7 +18,7 @@ from models.requisito import Requisito
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
 from models.persona import Persona
-from routers._utils import nombre_usuario
+from routers._utils import nombre_usuario, nombres_usuarios_batch
 from schemas.programa_version_edicion import (
     ProgramaVersionEdicionCreate,
     ProgramaVersionEdicionUpdate,
@@ -314,7 +314,7 @@ def buscar_postulantes(
     if not detalles:
         return []
 
-    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map = _mapas_postulantes(db, detalles)
+    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario = _mapas_postulantes(db, detalles)
 
     pve_ids = {d.id_programa_version_edicion for d in detalles}
     ediciones = db.query(ProgramaVersionEdicion).filter(
@@ -324,7 +324,7 @@ def buscar_postulantes(
 
     resultado = []
     for detalle in detalles:
-        fila = _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map)
+        fila = _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario)
         e = edicion_por_id.get(detalle.id_programa_version_edicion)
         pv = e.programa_version if e else None
         programa = pv.programa if pv else None
@@ -415,6 +415,7 @@ def _serializar_postulante(
     carreras_map: dict,
     controles_por_detalle: dict,
     requisitos_map: dict,
+    nombres_usuario: dict | None = None,
 ) -> dict:
     alumno = alumnos_map.get(detalle.id_alumno)
     modalidad = modalidades_map.get(detalle.id_modalidad_academica)
@@ -426,6 +427,11 @@ def _serializar_postulante(
     control_data = []
     for c in controles:
         requisito = requisitos_map.get(c.id_requisito)
+        revisado_por = (
+            nombres_usuario.get(c.revisado_por_id_usuario)
+            if nombres_usuario is not None
+            else nombre_usuario(db, c.revisado_por_id_usuario)
+        )
         control_data.append({
             "id_control_documentacion": c.id_control_documentacion,
             "id_requisito": c.id_requisito,
@@ -435,7 +441,7 @@ def _serializar_postulante(
             "fecha_entrega": str(c.fecha_entrega) if c.fecha_entrega else None,
             "fecha_revision": str(c.fecha_revision) if c.fecha_revision else None,
             "revisado_por_id_usuario": c.revisado_por_id_usuario,
-            "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
+            "revisado_por": revisado_por,
             "observaciones": c.observaciones,
             "requisito_nombre": requisito.nombre if requisito else f"Requisito #{c.id_requisito}",
         })
@@ -465,7 +471,7 @@ def _serializar_postulante(
     }
 
 
-def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tuple[dict, dict, dict, dict, dict]:
+def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tuple[dict, dict, dict, dict, dict, dict]:
     alumno_ids = {d.id_alumno for d in detalles}
     modalidad_ids = {d.id_modalidad_academica for d in detalles}
     carrera_ids = {d.id_carrera for d in detalles if d.id_carrera}
@@ -503,7 +509,10 @@ def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tu
         for r in db.query(Requisito).filter(Requisito.id_requisito.in_(requisito_ids)).all()
     } if requisito_ids else {}
 
-    return alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map
+    revisor_ids = {c.revisado_por_id_usuario for c in controles_all if c.revisado_por_id_usuario}
+    nombres_usuario = nombres_usuarios_batch(db, revisor_ids)
+
+    return alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario
 
 
 @router.get("/{id}/postulantes")
@@ -521,9 +530,9 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
     if not detalles:
         return []
 
-    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map = _mapas_postulantes(db, detalles)
+    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario = _mapas_postulantes(db, detalles)
 
     return [
-        _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map)
+        _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario)
         for detalle in detalles
     ]

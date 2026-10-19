@@ -14,7 +14,7 @@ from models.requisito import Requisito
 from models.tipo_descuento_requisito import TipoDescuentoRequisito
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.transaccion_pago import TransaccionPago
-from routers.pagos.matriz import _plan_exacto, _serializar_orden
+from routers.pagos.matriz import _plan_exacto, _serializar_orden, _contextos_ordenes_batch
 from routers.pagos.transacciones import _serializar_transaccion
 from routers._utils import es_alumno_actual, guardar_documento_base64
 from schemas.auth import UserResponse
@@ -214,7 +214,8 @@ def ordenes_por_edicion(
         OrdenPago.id_detalle_programa_alumno.in_(dpa_ids)
     ).order_by(OrdenPago.created_at.desc()).all()
 
-    return [_serializar_orden(db, o) for o in ordenes]
+    contextos = _contextos_ordenes_batch(db, ordenes)
+    return [_serializar_orden(db, o, contexto_pre=contextos[o.id_orden_pago]) for o in ordenes]
 
 
 @router.get("/dpa/{id_dpa}", response_model=list[OrdenPagoResponse])
@@ -226,7 +227,8 @@ def ordenes_por_dpa(
     ordenes = db.query(OrdenPago).filter(
         OrdenPago.id_detalle_programa_alumno == id_dpa
     ).order_by(OrdenPago.created_at.desc()).all()
-    return [_serializar_orden(db, o) for o in ordenes]
+    contextos = _contextos_ordenes_batch(db, ordenes)
+    return [_serializar_orden(db, o, contexto_pre=contextos[o.id_orden_pago]) for o in ordenes]
 
 
 @router.get("/mis-ordenes/{id_dpa}", response_model=list[OrdenPagoResponse])
@@ -245,7 +247,8 @@ def mis_ordenes_por_dpa(
     ordenes = db.query(OrdenPago).filter(
         OrdenPago.id_detalle_programa_alumno == id_dpa
     ).order_by(OrdenPago.created_at.desc()).all()
-    return [_serializar_orden(db, o) for o in ordenes]
+    contextos = _contextos_ordenes_batch(db, ordenes)
+    return [_serializar_orden(db, o, contexto_pre=contextos[o.id_orden_pago]) for o in ordenes]
 
 
 @router.get("/puede-emitir/{id_dpa}")

@@ -9,7 +9,7 @@ from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.programa_version_edicion import ProgramaVersionEdicion
 from schemas.alumno import AlumnoCreate, AlumnoUpdate, AlumnoResponse, AlumnoBuscarResponse
 from schemas.auth import UserResponse
-from routers.personas._persona_utils import resolver_o_crear_persona, _roles_de_persona
+from routers.personas._persona_utils import resolver_o_crear_persona, _roles_de_personas_batch
 
 router = APIRouter(
     prefix="/alumnos",
@@ -39,6 +39,7 @@ def buscar_personas(
         Persona.correo.ilike(patron),
     )).order_by(Persona.apellido, Persona.nombre).limit(limit).all()
 
+    roles_map = _roles_de_personas_batch(db, personas)
     return [
         AlumnoBuscarResponse(
             id_usuario=p.id_usuario,
@@ -52,7 +53,7 @@ def buscar_personas(
             genero=p.genero,
             celular=p.celular,
             direccion=p.direccion,
-            roles=_roles_de_persona(db, p),
+            roles=roles_map.get(p.id_usuario, []),
             es_alumno=p.alumno is not None,
             id_alumno=p.alumno.id_alumno if p.alumno else None,
         )
@@ -136,6 +137,40 @@ def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse =
     alumno = db.query(Alumno).filter(Alumno.id_alumno == id).first()
     if not alumno:
         raise HTTPException(status_code=404, detail="No encontrado")
+    return alumno
+
+
+@router.patch("/mi-perfil", response_model=AlumnoResponse)
+def editar_mi_perfil(data: AlumnoUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
+    """Autoedición: el propio alumno corrige sus datos personales (paso
+    'Verificá tu información' de /alumnos/inscribir/:id) — mismas reglas y
+    validaciones de unicidad que editar() admin, solo que resuelto por
+    current_user en vez de un id arbitrario."""
+    if current_user.profile_type != "alumno" or not current_user.id_profile:
+        raise HTTPException(status_code=400, detail="El usuario actual no es un alumno")
+    alumno = db.query(Alumno).filter(Alumno.id_alumno == current_user.id_profile).first()
+    if not alumno:
+        raise HTTPException(status_code=404, detail="Perfil de alumno no encontrado")
+
+    cambios = data.model_dump(exclude_unset=True)
+    cambios.pop("numero_registro", None)
+    persona = alumno.persona
+
+    if "ci" in cambios and cambios["ci"]:
+        if db.query(Persona).filter(Persona.ci == cambios["ci"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese CI")
+    if "pasaporte" in cambios and cambios["pasaporte"]:
+        if db.query(Persona).filter(Persona.pasaporte == cambios["pasaporte"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese pasaporte")
+    if "correo" in cambios and cambios["correo"]:
+        if db.query(Persona).filter(Persona.correo == cambios["correo"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese correo")
+
+    for key, value in cambios.items():
+        setattr(persona, key, value)
+
+    db.commit()
+    db.refresh(alumno)
     return alumno
 
 

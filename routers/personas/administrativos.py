@@ -13,7 +13,7 @@ from schemas.administrativo import (
     AdministrativoBuscarResponse,
 )
 from schemas.auth import UserResponse
-from routers.personas._persona_utils import resolver_o_crear_persona, _roles_de_persona
+from routers.personas._persona_utils import resolver_o_crear_persona, _roles_de_personas_batch
 
 router = APIRouter(
     prefix="/administrativos",
@@ -38,6 +38,7 @@ def buscar_personas(
         Persona.correo.ilike(patron),
     )).order_by(Persona.apellido, Persona.nombre).limit(limit).all()
 
+    roles_map = _roles_de_personas_batch(db, personas)
     return [
         AdministrativoBuscarResponse(
             id_usuario=p.id_usuario,
@@ -47,7 +48,7 @@ def buscar_personas(
             nombre=p.nombre,
             apellido=p.apellido,
             celular=p.celular,
-            roles=_roles_de_persona(db, p),
+            roles=roles_map.get(p.id_usuario, []),
             es_administrativo=p.administrativo is not None,
             id_administrativo=p.administrativo.id_administrativo if p.administrativo else None,
         )
@@ -90,6 +91,15 @@ def listar(
         query = query.filter(Administrativo.estado == estado)
     administrativos = query.order_by(Persona.apellido, Persona.nombre).all()
     return [_serializar(a) for a in administrativos]
+
+@router.get("/mi-perfil", response_model=AdministrativoResponse)
+def mi_perfil(db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
+    if current_user.profile_type != "administrativo" or not current_user.id_profile:
+        raise HTTPException(status_code=400, detail="El usuario actual no es un administrativo")
+    admin = db.query(Administrativo).filter(Administrativo.id_administrativo == current_user.id_profile).first()
+    if not admin:
+        raise HTTPException(status_code=404, detail="Perfil de administrativo no encontrado")
+    return _serializar(admin)
 
 @router.get("/{id}", response_model=AdministrativoResponse)
 def obtener(

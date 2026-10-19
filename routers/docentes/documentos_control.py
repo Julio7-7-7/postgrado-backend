@@ -11,7 +11,11 @@ from schemas.control_documentacion_contratacion import (
     ControlDocContratacionResponse,
 )
 from schemas.auth import UserResponse
-from routers._utils import nombre_usuario
+from routers._utils import (
+    nombres_usuarios_batch, MAX_FILE_SIZE, FORMATOS_PERMITIDOS,
+    _magic_bytes_valido, _comprimir_imagen, _formato_bytes,
+)
+from routers.media import MEDIA_ROOT
 import uuid
 import os
 import logging
@@ -24,7 +28,7 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
-UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "media", "contratos_doc")
+UPLOAD_DIR = str(MEDIA_ROOT / "contratos_doc")
 
 
 def _inicializar_docs_para_contratacion(contratacion_id: int, db: Session) -> bool:
@@ -116,10 +120,11 @@ def _cargar_con_relations(query):
 
 
 def _serializar_docs(db: Session, docs) -> list[dict]:
+    nombres = nombres_usuarios_batch(db, {d.revisado_por_id_usuario for d in docs if d.revisado_por_id_usuario})
     return [
         {
             **ControlDocContratacionResponse.model_validate(d).model_dump(),
-            "revisado_por": nombre_usuario(db, d.revisado_por_id_usuario),
+            "revisado_por": nombres.get(d.revisado_por_id_usuario),
         }
         for d in docs
     ]
@@ -180,12 +185,26 @@ async def subir_documento(id: int, archivo: UploadFile = File(...), db: Session 
     if contratacion.estado in ("truncado", "formalizado"):
         raise HTTPException(status_code=400, detail="No se pueden subir documentos a una contratación truncada o formalizada")
 
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    ext = os.path.splitext(archivo.filename)[1] if archivo.filename else ".pdf"
-    filename = f"{uuid.uuid4()}{ext}"
-    filepath = os.path.join(UPLOAD_DIR, filename)
-
     content = await archivo.read()
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Archivo demasiado grande (~{_formato_bytes(len(content))}). "
+                   f"Máximo permitido: {_formato_bytes(MAX_FILE_SIZE)}.",
+        )
+
+    extension = (os.path.splitext(archivo.filename)[1].lstrip(".").lower() if archivo.filename else "") or "pdf"
+    if extension not in FORMATOS_PERMITIDOS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Formato no soportado: {extension}. Use: {', '.join(FORMATOS_PERMITIDOS)}",
+        )
+    _magic_bytes_valido(content, extension)
+    content = _comprimir_imagen(content, extension)
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    filename = f"{uuid.uuid4()}.{extension}"
+    filepath = os.path.join(UPLOAD_DIR, filename)
     with open(filepath, "wb") as f:
         f.write(content)
 
