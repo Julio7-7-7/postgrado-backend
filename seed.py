@@ -216,7 +216,6 @@ def seed():
 
         "adm_contable": [
             "dashboard.ver",
-            "alumnos.ver", "alumnos.editar",
             "pagos.ver", "pagos.registrar", "pagos.anular",
             "historial.ver",
             # Informe Económico/Pagos leen Programa/Versión/Edición/Tipo de
@@ -227,6 +226,14 @@ def seed():
             # ya está abierta a cualquier logueado (ver comentario en
             # routers/academicos/programas.py y AGENTS.md). Tenerlos acá solo
             # le agregaría botones de navbar que no le corresponden.
+            # Mismo criterio para alumnos.ver/alumnos.editar (bug real
+            # 2026-10-19): los 3 endpoints reales de pagos que leen datos de
+            # alumno (resumen_ediciones, pagos_por_edicion, buscar_alumnos de
+            # routers/pagos/matriz.py) solo exigen pagos.ver — nunca
+            # alumnos.ver. Tenerlos acá no sumaba nada funcional y solo le
+            # exponía en el navbar Admisión/Inscripción/Reincorporaciones/
+            # Migraciones/Solicitudes, dominios ajenos a "Registra y consulta
+            # pagos de estudiantes".
         ],
 
         "adm_director": [
