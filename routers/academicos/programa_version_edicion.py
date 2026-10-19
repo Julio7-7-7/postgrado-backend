@@ -314,7 +314,7 @@ def buscar_postulantes(
     if not detalles:
         return []
 
-    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map = _mapas_postulantes(db, detalles)
+    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario = _mapas_postulantes(db, detalles)
 
     pve_ids = {d.id_programa_version_edicion for d in detalles}
     ediciones = db.query(ProgramaVersionEdicion).filter(
@@ -324,7 +324,7 @@ def buscar_postulantes(
 
     resultado = []
     for detalle in detalles:
-        fila = _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map)
+        fila = _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario)
         e = edicion_por_id.get(detalle.id_programa_version_edicion)
         pv = e.programa_version if e else None
         programa = pv.programa if pv else None
