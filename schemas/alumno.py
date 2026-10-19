@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from datetime import datetime, date
-from schemas.enums import GeneroEnum, ExpedidoEnum
+from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima
 
 class AlumnoBase(BaseModel):
     ci: str | None = None
@@ -20,6 +20,11 @@ class AlumnoBase(BaseModel):
         if not self.ci and not self.pasaporte:
             raise ValueError("Debe proporcionar al menos CI o pasaporte")
         return self
+
+    @field_validator("fecha_nacimiento")
+    @classmethod
+    def validar_edad(cls, v):
+        return validar_edad_minima(v) if v else v
 
     @field_validator("ci")
     @classmethod
@@ -75,6 +80,11 @@ class AlumnoUpdate(BaseModel):
         if isinstance(v, str) and "T" in v:
             return v.split("T")[0]
         return v
+
+    @field_validator("fecha_nacimiento")
+    @classmethod
+    def validar_edad(cls, v):
+        return validar_edad_minima(v) if v else v
 
     @field_validator("ci")
     @classmethod

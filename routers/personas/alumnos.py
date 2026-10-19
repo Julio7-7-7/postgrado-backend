@@ -140,6 +140,40 @@ def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse =
     return alumno
 
 
+@router.patch("/mi-perfil", response_model=AlumnoResponse)
+def editar_mi_perfil(data: AlumnoUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
+    """Autoedición: el propio alumno corrige sus datos personales (paso
+    'Verificá tu información' de /alumnos/inscribir/:id) — mismas reglas y
+    validaciones de unicidad que editar() admin, solo que resuelto por
+    current_user en vez de un id arbitrario."""
+    if current_user.profile_type != "alumno" or not current_user.id_profile:
+        raise HTTPException(status_code=400, detail="El usuario actual no es un alumno")
+    alumno = db.query(Alumno).filter(Alumno.id_alumno == current_user.id_profile).first()
+    if not alumno:
+        raise HTTPException(status_code=404, detail="Perfil de alumno no encontrado")
+
+    cambios = data.model_dump(exclude_unset=True)
+    cambios.pop("numero_registro", None)
+    persona = alumno.persona
+
+    if "ci" in cambios and cambios["ci"]:
+        if db.query(Persona).filter(Persona.ci == cambios["ci"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese CI")
+    if "pasaporte" in cambios and cambios["pasaporte"]:
+        if db.query(Persona).filter(Persona.pasaporte == cambios["pasaporte"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese pasaporte")
+    if "correo" in cambios and cambios["correo"]:
+        if db.query(Persona).filter(Persona.correo == cambios["correo"], Persona.id_persona != persona.id_persona).first():
+            raise HTTPException(status_code=400, detail="Ya existe una persona con ese correo")
+
+    for key, value in cambios.items():
+        setattr(persona, key, value)
+
+    db.commit()
+    db.refresh(alumno)
+    return alumno
+
+
 @router.patch("/{id}", response_model=AlumnoResponse)
 def editar(id: int, data: AlumnoUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("alumnos.editar"))):
     alumno = db.query(Alumno).filter(Alumno.id_alumno == id).first()
