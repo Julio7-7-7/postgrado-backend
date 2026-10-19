@@ -1,6 +1,6 @@
 from datetime import datetime, date
-from pydantic import BaseModel, ConfigDict, model_validator
-from schemas.enums import GeneroEnum, ExpedidoEnum
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima
 
 
 class SolicitudCreate(BaseModel):
@@ -45,6 +45,18 @@ class PostulacionCreate(BaseModel):
         if not self.ci and not self.pasaporte:
             raise ValueError("Debe proporcionar al menos CI o pasaporte")
         return self
+
+    @field_validator("fecha_nacimiento", mode="before")
+    @classmethod
+    def parse_fecha(cls, v):
+        if isinstance(v, str) and "T" in v:
+            return v.split("T")[0]
+        return v
+
+    @field_validator("fecha_nacimiento")
+    @classmethod
+    def validar_edad(cls, v):
+        return validar_edad_minima(v) if v else v
 
 
 class PostulacionDocumentoCreate(BaseModel):

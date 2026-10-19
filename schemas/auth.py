@@ -2,7 +2,7 @@ import re
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from datetime import datetime, date
 from enum import Enum
-from schemas.enums import GeneroEnum, ExpedidoEnum
+from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima
 
 
 def _validar_fortaleza_password(v: str) -> str:
@@ -112,6 +112,11 @@ class RegistroRequest(BaseModel):
         if isinstance(v, str) and "T" in v:
             return v.split("T")[0]
         return v
+
+    @field_validator("fecha_nacimiento")
+    @classmethod
+    def validar_edad(cls, v):
+        return validar_edad_minima(v) if v else v
 
     @field_validator("ci")
     @classmethod
