@@ -68,6 +68,7 @@ class DocenteBase(BaseModel):
         return v.strip().lower()
 
 class DocenteCreate(DocenteBase):
+    genero: GeneroEnum
     confirmar_vinculo: bool = False
 
 class DocenteBuscarResponse(BaseModel):

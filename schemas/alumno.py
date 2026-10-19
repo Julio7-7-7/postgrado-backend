@@ -52,6 +52,7 @@ class AlumnoBase(BaseModel):
         return v.strip().lower()
 
 class AlumnoCreate(AlumnoBase):
+    genero: GeneroEnum
     confirmar_vinculo: bool = False
 
 

@@ -89,7 +89,7 @@ class RegistroRequest(BaseModel):
     numero_registro: str | None = None
     expedido: ExpedidoEnum | None = None
     fecha_nacimiento: date | None = None
-    genero: GeneroEnum | None = None
+    genero: GeneroEnum
     celular: str | None = None
     direccion: str | None = None
     honeypot: str | None = None
