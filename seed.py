@@ -47,52 +47,6 @@ def _resolver_rol(db_, nombre_canonico):
     return None
 
 
-def _crear_usuario_admin(email, password, ci, nombre, apellido):
-    usuario = db.query(Usuario).filter(Usuario.email == email).first()
-    if not usuario:
-        usuario = Usuario(email=email, password_hash=pwd_context.hash(password), activo=True)
-        db.add(usuario)
-        db.commit()
-        db.refresh(usuario)
-        print(f"  ✅ Usuario: {email}")
-    else:
-        print(f"  🔄 Usuario ya existe: {email}")
-
-    rol_admin = db.query(Rol).filter(Rol.nombre == "adm_informatico").first()
-    vinculo = db.query(UsuarioRol).filter(
-        UsuarioRol.id_usuario == usuario.id_usuario,
-        UsuarioRol.id_rol == rol_admin.id_rol,
-    ).first()
-    if not vinculo:
-        db.add(UsuarioRol(
-            id_usuario=usuario.id_usuario,
-            id_rol=rol_admin.id_rol,
-            rol_activo=True,
-        ))
-        db.commit()
-        print("  ✅ Role asignado: adm_informatico (acceso total)")
-    else:
-        print("  🔄 Role ya asignado: adm_informatico (acceso total)")
-
-    persona = db.query(Persona).filter(Persona.id_usuario == usuario.id_usuario).first()
-    if not persona:
-        persona, _ = get_or_create(
-            Persona,
-            correo=email,
-            defaults={"ci": ci, "nombre": nombre, "apellido": apellido, "celular": "70000000"},
-        )
-        if not persona.id_usuario:
-            persona.id_usuario = usuario.id_usuario
-            db.commit()
-
-    get_or_create(
-        Administrativo,
-        id_persona=persona.id_persona,
-        defaults={"cargo": "Administrador Informático"},
-    )
-    print(f"  ✅ Perfil administrativo: {nombre} {apellido}")
-
-
 def seed():
     roles_data = {
         "adm_informatico": "Acceso total al sistema. Gestiona roles, usuarios y configuración.",
@@ -669,16 +623,8 @@ def seed():
         cfg["crear_perfil"](usuario)
         print(f"  ✅ Perfil creado: {nombre_rol}")
 
-    _crear_usuario_admin(
-        email="admin2@ejemplo.com",
-        password="admin",
-        ci="88888888",
-        nombre="Benjamin",
-        apellido="Vaca",
-    )
-
     db.close()
-    print("\nSeed completado: catálogos + roles/permisos + admins (Julio multi-rol y Benjamin).")
+    print("\nSeed completado: catálogos + roles/permisos + usuario único (Julio multi-rol).")
 
 
 def _descripcion_permiso(codigo: str) -> str:
