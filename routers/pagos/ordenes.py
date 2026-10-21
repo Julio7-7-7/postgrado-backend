@@ -1,6 +1,7 @@
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -55,16 +56,20 @@ def _docs_beca_pendientes(db: Session, detalle: DetalleProgramaAlumno) -> list[d
     Si el alumno tiene un tipo de descuento asignado, quedan bloqueados los
     pagos hasta que TODOS los documentos exigidos por ese descuento estén en
     estado `aceptado`. Solo devuelve pendientes si descontar requiere docs.
+
+    No retroactivo: un requisito vinculado al tipo de descuento DESPUÉS de la
+    fecha de inscripción del alumno no le aplica (decisión de negocio:
+    requisitos nuevos solo rigen para quienes se inscriban de ahí en más).
     """
     if not detalle.id_tipo_descuento:
         return []
 
-    id_requisitos = [
-        r[0]
-        for r in db.query(TipoDescuentoRequisito.id_requisito).filter(
-            TipoDescuentoRequisito.id_tipo_descuento == detalle.id_tipo_descuento
-        ).all()
-    ]
+    query = db.query(TipoDescuentoRequisito.id_requisito).filter(
+        TipoDescuentoRequisito.id_tipo_descuento == detalle.id_tipo_descuento
+    )
+    if detalle.fecha_inscripcion:
+        query = query.filter(func.date(TipoDescuentoRequisito.created_at) <= detalle.fecha_inscripcion)
+    id_requisitos = [r[0] for r in query.all()]
     if not id_requisitos:
         return []
 
