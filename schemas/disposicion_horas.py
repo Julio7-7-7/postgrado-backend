@@ -46,6 +46,10 @@ class DisposicionHorasResponse(BaseModel):
     motivo: str | None = None
     estado: EstadoDisposicionHorasEnum
     creado_por_id_usuario: int | None = None
+    creado_por_nombre: str | None = None
+    desactivado_por_id_usuario: int | None = None
+    desactivado_por_nombre: str | None = None
     created_at: datetime
+    vigencia_fin: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)

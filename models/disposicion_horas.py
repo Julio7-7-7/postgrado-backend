@@ -6,9 +6,12 @@ from database import Base
 
 class DisposicionHoras(Base):
     """Configuración de conversión horas -> créditos, vigente para un tipo de
-    programa. Nunca se edita una fila existente: un cambio de norma se
-    registra creando una fila nueva, que queda como la única 'activo' para
-    ese tipo de programa (ver PATCH /disposicion-horas/{id}/activar).
+    programa. Nunca se edita ni se reactiva una fila existente: un cambio de
+    norma — incluso volver a una norma anterior — siempre se registra
+    creando una fila nueva (ver POST /disposicion-horas/), que queda como la
+    única 'activo' para ese tipo de programa y cierra el `vigencia_fin` de
+    la anterior. Así cada fila tiene una sola ventana de vigencia, sin
+    ambigüedad de auditoría.
 
     horas_totales_por_credito: cuántas horas (académicas + prácticas, sin
     conversión de minutos — toda hora cargada ya es "académica") hacen 1
@@ -45,6 +48,8 @@ class DisposicionHoras(Base):
     motivo = Column(String(300), nullable=True)
     estado = Column(String(20), nullable=False, default="activo")
     creado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
+    desactivado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    vigencia_fin = Column(DateTime, nullable=True)
 
     tipo_programa = relationship("TipoPrograma")
