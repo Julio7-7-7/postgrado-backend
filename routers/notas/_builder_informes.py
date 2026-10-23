@@ -9,13 +9,46 @@ from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.nota import Nota
 from models.carrera import Carrera
 from models.certificado_notas import CertificadoNotas
+from models.escala_calificacion import EscalaCalificacion
 from schemas.informe_notas import InformeNotasRequest
 from schemas.enums import clasificar_nota, redondear_nota
 from routers.pagos.helpers import saldo_pendiente_dpas
 
 ESTADOS_INCLUIDOS = ("inscrito", "incorporado", "finalizado", "graduado")
 
+# Fallback para ediciones sin escala de calificación anclada (creadas antes
+# de que existiera esta configuración, o de un tipo de programa que nunca
+# definió una escala propia) — mismo valor que regía antes de que la escala
+# fuera configurable.
 NOTA_APROBATORIA = 66
+
+
+def _resolver_escala(db: Session, id_edicion: int) -> EscalaCalificacion | None:
+    """Escala de calificación anclada a la edición. Nunca se recalcula con
+    la escala vigente HOY: si cambia mientras la edición sigue corriendo,
+    sus notas se siguen clasificando con la que tenía al crearse."""
+    pve = db.query(ProgramaVersionEdicion).options(
+        joinedload(ProgramaVersionEdicion.escala_calificacion).joinedload(EscalaCalificacion.tramos)
+    ).filter(ProgramaVersionEdicion.id_programa_version_edicion == id_edicion).first()
+    return pve.escala_calificacion if pve else None
+
+
+def _nota_minima_aprobacion(escala: EscalaCalificacion | None) -> int:
+    if not escala or not escala.tramos:
+        return NOTA_APROBATORIA
+    tramos = sorted(escala.tramos, key=lambda t: t.orden)
+    return tramos[0].nota_tope + 1
+
+
+def _clasificar_con_escala(nota: float, escala: EscalaCalificacion | None) -> str:
+    if not escala or not escala.tramos:
+        return clasificar_nota(nota).value
+    if nota == 0:
+        return "abandono"
+    for t in sorted(escala.tramos, key=lambda t: t.orden):
+        if t.nota_tope is None or nota <= t.nota_tope:
+            return t.nombre
+    return escala.tramos[-1].nombre
 
 
 def _es_educacion_continua(d) -> bool:
@@ -75,6 +108,7 @@ def modulos_edicion(db: Session, id_edicion: int):
 
 def calcular_elegibilidad(db: Session, id_edicion: int, dpas: list, nota_map: dict, id_dmps: list) -> dict:
     """Cruce de elegibilidad por alumno: notas completas y aprobadas + pagos al día + sin certificado previo."""
+    nota_minima = _nota_minima_aprobacion(_resolver_escala(db, id_edicion))
     saldos = saldo_pendiente_dpas(db, id_edicion, dpas)
     con_certificado = set()
     if dpas:
@@ -89,7 +123,7 @@ def calcular_elegibilidad(db: Session, id_edicion: int, dpas: list, nota_map: di
         notas = [nota_map.get((d.id_detalle_programa_alumno, m)) for m in id_dmps]
         cargadas = [n for n in notas if n is not None]
         todas = len(cargadas) == len(notas)
-        aprobada = todas and all(n >= NOTA_APROBATORIA for n in notas)
+        aprobada = todas and all(n >= nota_minima for n in notas)
 
         estado = None
         elegible = False
@@ -373,6 +407,9 @@ def datos_certificado(db: Session, id_edicion: int, id_alumno: int, *, contexto:
             for n in db.query(Nota).filter(Nota.id_detalle_programa_alumno == d.id_detalle_programa_alumno).all()
         }
 
+    escala = pve.escala_calificacion
+    nota_minima = _nota_minima_aprobacion(escala)
+
     modulos = []
     for dpm in dmps:
         nota = nota_map.get(dpm.id_detalle_programa_modulo)
@@ -380,8 +417,8 @@ def datos_certificado(db: Session, id_edicion: int, id_alumno: int, *, contexto:
             "nombre": _nombre_modulo(dpm),
             "sigla": dpm.modulo.sigla if dpm.modulo else "",
             "nota": nota,
-            "aprobada": nota is not None and nota >= NOTA_APROBATORIA,
-            "clasificacion": clasificar_nota(nota).value if nota is not None else None,
+            "aprobada": nota is not None and nota >= nota_minima,
+            "clasificacion": _clasificar_con_escala(nota, escala) if nota is not None else None,
         })
 
     notas = [m["nota"] for m in modulos if m["nota"] is not None]
