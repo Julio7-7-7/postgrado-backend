@@ -10,6 +10,7 @@ from models.programa import Programa
 from models.tipo_programa import TipoPrograma
 from models.modulo import Modulo
 from models.disposicion_horas import DisposicionHoras
+from models.escala_calificacion import EscalaCalificacion
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
@@ -196,11 +197,29 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
     # momento en que la versión "se congela" (sus módulos quedan bloqueados).
     # No aplica a ediciones históricas: son backfill de datos reales ya
     # dictados, no se les puede exigir retroactivamente una norma nueva.
+    #
+    # Se ancla la disposición de horas y la escala de calificación vigentes
+    # en el momento de crear la edición (no se recalculan después): si la
+    # norma cambia mientras esta edición sigue corriendo, sus créditos y la
+    # clasificación de sus notas se siguen rigiendo por lo que tenía al
+    # nacer — el mismo problema de retroactividad que ya corregimos para
+    # los requisitos de beca, pero evitado de raíz con un ancla explícita
+    # en vez de comparar fechas.
     if not data.es_historico:
         disposicion = db.query(DisposicionHoras).filter(
             DisposicionHoras.id_tipo_programa == tipo.id_tipo_programa,
             DisposicionHoras.estado == "activo",
         ).first()
+        if disposicion:
+            nueva.id_disposicion_horas = disposicion.id_disposicion_horas
+
+        escala = db.query(EscalaCalificacion).filter(
+            EscalaCalificacion.id_tipo_programa == tipo.id_tipo_programa,
+            EscalaCalificacion.estado == "activo",
+        ).first()
+        if escala:
+            nueva.id_escala_calificacion = escala.id_escala_calificacion
+
         if disposicion and disposicion.creditos_minimos:
             total_creditos = sum(m.creditos for m in modulos)
             if total_creditos < disposicion.creditos_minimos:
