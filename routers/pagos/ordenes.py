@@ -2,6 +2,7 @@ from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -345,6 +346,17 @@ def pagar_orden(
     if not codigo_boleta:
         raise HTTPException(status_code=400, detail="El código de boleta es obligatorio")
 
+    # El código de boleta es la PK de la boleta real en el sistema de la UAGRM —
+    # nunca puede repetirse entre dos transacciones, sea cual sea su estado
+    # (una transacción anulada acá no "libera" el número, porque la boleta
+    # física ya se emitió del otro lado).
+    ya_existe = db.query(TransaccionPago).filter(TransaccionPago.codigo_boleta == codigo_boleta).first()
+    if ya_existe:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El código de boleta '{codigo_boleta}' ya está registrado en otra transacción.",
+        )
+
     comprobante = None
     if data.comprobante:
         comprobante = guardar_documento_base64(data.comprobante, media_subdir="pagos")
@@ -361,18 +373,26 @@ def pagar_orden(
         cobrado_por_id_usuario=current_user.id_usuario,
     )
     db.add(transaccion)
-    db.flush()
 
-    for item in orden.items:
-        db.add(Pago(
-            id_transaccion=transaccion.id_transaccion,
-            id_detalle_programa_modulo=item.get("id_detalle_programa_modulo"),
-            monto=round(float(item["monto"]), 2),
-            concepto=item["concepto"],
-        ))
+    try:
+        db.flush()
 
-    orden.estado = "pagada"
+        for item in orden.items:
+            db.add(Pago(
+                id_transaccion=transaccion.id_transaccion,
+                id_detalle_programa_modulo=item.get("id_detalle_programa_modulo"),
+                monto=round(float(item["monto"]), 2),
+                concepto=item["concepto"],
+            ))
 
-    db.commit()
+        orden.estado = "pagada"
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=f"El código de boleta '{codigo_boleta}' ya está registrado en otra transacción.",
+        )
+
     db.refresh(transaccion)
     return _serializar_transaccion(transaccion, db)
