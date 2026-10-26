@@ -28,7 +28,7 @@ def get_or_create(model, defaults=None, **kwargs):
 # Sin esto, los roles con etiqueta en BD se quedan con permisos viejos y un seed
 # nuevo duplicaría el rol con el nombre canónico (bug detectado 2026-09-25).
 _ALIASES_ROL = {
-    "adm_informatico": ["adm_informatico"],
+    "adm_informatico": ["adm_informatico", "Administrativo Informático"],
     "adm_academico": ["adm_academico", "Adm Académico"],
     "adm_legal": ["adm_legal", "Adm Legal"],
     "adm_contable": ["adm_contable", "Adm Contable"],
