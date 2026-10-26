@@ -1,6 +1,7 @@
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -14,7 +15,7 @@ from models.requisito import Requisito
 from models.tipo_descuento_requisito import TipoDescuentoRequisito
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.transaccion_pago import TransaccionPago
-from routers.pagos.matriz import _plan_exacto, _serializar_orden
+from routers.pagos.matriz import _plan_exacto, _serializar_orden, _contextos_ordenes_batch
 from routers.pagos.transacciones import _serializar_transaccion
 from routers._utils import es_alumno_actual, guardar_documento_base64
 from schemas.auth import UserResponse
@@ -55,16 +56,20 @@ def _docs_beca_pendientes(db: Session, detalle: DetalleProgramaAlumno) -> list[d
     Si el alumno tiene un tipo de descuento asignado, quedan bloqueados los
     pagos hasta que TODOS los documentos exigidos por ese descuento estén en
     estado `aceptado`. Solo devuelve pendientes si descontar requiere docs.
+
+    No retroactivo: un requisito vinculado al tipo de descuento DESPUÉS de la
+    fecha de inscripción del alumno no le aplica (decisión de negocio:
+    requisitos nuevos solo rigen para quienes se inscriban de ahí en más).
     """
     if not detalle.id_tipo_descuento:
         return []
 
-    id_requisitos = [
-        r[0]
-        for r in db.query(TipoDescuentoRequisito.id_requisito).filter(
-            TipoDescuentoRequisito.id_tipo_descuento == detalle.id_tipo_descuento
-        ).all()
-    ]
+    query = db.query(TipoDescuentoRequisito.id_requisito).filter(
+        TipoDescuentoRequisito.id_tipo_descuento == detalle.id_tipo_descuento
+    )
+    if detalle.fecha_inscripcion:
+        query = query.filter(func.date(TipoDescuentoRequisito.created_at) <= detalle.fecha_inscripcion)
+    id_requisitos = [r[0] for r in query.all()]
     if not id_requisitos:
         return []
 
@@ -214,7 +219,8 @@ def ordenes_por_edicion(
         OrdenPago.id_detalle_programa_alumno.in_(dpa_ids)
     ).order_by(OrdenPago.created_at.desc()).all()
 
-    return [_serializar_orden(db, o) for o in ordenes]
+    contextos = _contextos_ordenes_batch(db, ordenes)
+    return [_serializar_orden(db, o, contexto_pre=contextos[o.id_orden_pago]) for o in ordenes]
 
 
 @router.get("/dpa/{id_dpa}", response_model=list[OrdenPagoResponse])
@@ -226,7 +232,8 @@ def ordenes_por_dpa(
     ordenes = db.query(OrdenPago).filter(
         OrdenPago.id_detalle_programa_alumno == id_dpa
     ).order_by(OrdenPago.created_at.desc()).all()
-    return [_serializar_orden(db, o) for o in ordenes]
+    contextos = _contextos_ordenes_batch(db, ordenes)
+    return [_serializar_orden(db, o, contexto_pre=contextos[o.id_orden_pago]) for o in ordenes]
 
 
 @router.get("/mis-ordenes/{id_dpa}", response_model=list[OrdenPagoResponse])
@@ -245,7 +252,8 @@ def mis_ordenes_por_dpa(
     ordenes = db.query(OrdenPago).filter(
         OrdenPago.id_detalle_programa_alumno == id_dpa
     ).order_by(OrdenPago.created_at.desc()).all()
-    return [_serializar_orden(db, o) for o in ordenes]
+    contextos = _contextos_ordenes_batch(db, ordenes)
+    return [_serializar_orden(db, o, contexto_pre=contextos[o.id_orden_pago]) for o in ordenes]
 
 
 @router.get("/puede-emitir/{id_dpa}")

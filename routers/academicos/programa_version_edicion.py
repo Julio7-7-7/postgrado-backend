@@ -9,6 +9,8 @@ from models.programa_version import ProgramaVersion
 from models.programa import Programa
 from models.tipo_programa import TipoPrograma
 from models.modulo import Modulo
+from models.disposicion_horas import DisposicionHoras
+from models.escala_calificacion import EscalaCalificacion
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
@@ -17,7 +19,7 @@ from models.requisito import Requisito
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
 from models.persona import Persona
-from routers._utils import nombre_usuario
+from routers._utils import nombre_usuario, nombres_usuarios_batch
 from schemas.programa_version_edicion import (
     ProgramaVersionEdicionCreate,
     ProgramaVersionEdicionUpdate,
@@ -95,15 +97,13 @@ def validar_fechas(fecha_inicio: date | None, fecha_fin: date | None, tipo: Tipo
                 detail="La fecha de fin debe ser posterior a la fecha de inicio"
             )
 
-        if not es_historico and tipo.duracion_minima_meses:
-            diff_meses = (fecha_fin.year - fecha_inicio.year) * 12 + (fecha_fin.month - fecha_inicio.month)
-            if fecha_fin.day < fecha_inicio.day:
-                diff_meses -= 1
+        if not es_historico and tipo.duracion_minima_dias:
+            diff_dias = (fecha_fin - fecha_inicio).days
 
-            if diff_meses < tipo.duracion_minima_meses:
+            if diff_dias < tipo.duracion_minima_dias:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"La duración mínima para este tipo de programa ({tipo.nombre}) es de {tipo.duracion_minima_meses} mes(es)"
+                    detail=f"La duración mínima para este tipo de programa ({tipo.nombre}) es de {tipo.duracion_minima_dias} día(s)"
                 )
 
 def validar_fecha_inicio_unica(db: Session, id_programa_version: int, fecha_inicio: date | None, excluir_id: int | None = None, *, es_historico: bool = False):
@@ -192,11 +192,60 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
             detail="No se puede crear la edición porque la versión no tiene módulos activos. Cree al menos un módulo activo primero."
         )
 
+    # Mínimo de créditos exigido por el reglamento del tipo de programa (si
+    # está configurado) — se valida acá, al lanzar la edición, porque es el
+    # momento en que la versión "se congela" (sus módulos quedan bloqueados).
+    # No aplica a ediciones históricas: son backfill de datos reales ya
+    # dictados, no se les puede exigir retroactivamente una norma nueva.
+    #
+    # Se ancla la disposición de horas y la escala de calificación vigentes
+    # en el momento de crear la edición (no se recalculan después): si la
+    # norma cambia mientras esta edición sigue corriendo, sus créditos y la
+    # clasificación de sus notas se siguen rigiendo por lo que tenía al
+    # nacer — el mismo problema de retroactividad que ya corregimos para
+    # los requisitos de beca, pero evitado de raíz con un ancla explícita
+    # en vez de comparar fechas.
+    if not data.es_historico:
+        disposicion = db.query(DisposicionHoras).filter(
+            DisposicionHoras.id_tipo_programa == tipo.id_tipo_programa,
+            DisposicionHoras.estado == "activo",
+        ).first()
+        if disposicion:
+            nueva.id_disposicion_horas = disposicion.id_disposicion_horas
+
+        escala = db.query(EscalaCalificacion).filter(
+            EscalaCalificacion.id_tipo_programa == tipo.id_tipo_programa,
+            EscalaCalificacion.estado == "activo",
+        ).first()
+        if escala:
+            nueva.id_escala_calificacion = escala.id_escala_calificacion
+
+        if disposicion and disposicion.creditos_minimos:
+            total_creditos = sum(m.creditos for m in modulos)
+            if total_creditos < disposicion.creditos_minimos:
+                db.rollback()
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Los módulos activos de esta versión suman {total_creditos} créditos, "
+                        f"pero el tipo de programa '{tipo.nombre}' exige un mínimo de "
+                        f"{disposicion.creditos_minimos} créditos para lanzar una edición. "
+                        f"Agregá o ajustá módulos antes de continuar."
+                    ),
+                )
+
+    # Cada módulo hereda la modalidad de la edición al crearse (atajo para no
+    # tener que setearla módulo por módulo) — queda guardada como valor propio
+    # del módulo, así que un cambio posterior de modalidad en la edición NO
+    # se propaga retroactivamente, y el módulo puede seguir editándose
+    # individualmente (ver detalle_programa_modulo.py) para los casos reales
+    # donde un módulo puntual se dicta distinto al resto de la edición.
     for orden, modulo in enumerate(modulos, start=1):
         detalle = DetalleProgramaModulo(
             id_programa_version_edicion=nueva.id_programa_version_edicion,
             id_modulo=modulo.id_modulo,
             orden=orden,
+            modalidad=nueva.modalidad,
             estado="finalizado" if data.es_historico else "programado"
         )
         db.add(detalle)
@@ -284,7 +333,7 @@ def buscar_postulantes(
     if not detalles:
         return []
 
-    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map = _mapas_postulantes(db, detalles)
+    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario = _mapas_postulantes(db, detalles)
 
     pve_ids = {d.id_programa_version_edicion for d in detalles}
     ediciones = db.query(ProgramaVersionEdicion).filter(
@@ -294,7 +343,7 @@ def buscar_postulantes(
 
     resultado = []
     for detalle in detalles:
-        fila = _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map)
+        fila = _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario)
         e = edicion_por_id.get(detalle.id_programa_version_edicion)
         pv = e.programa_version if e else None
         programa = pv.programa if pv else None
@@ -385,6 +434,7 @@ def _serializar_postulante(
     carreras_map: dict,
     controles_por_detalle: dict,
     requisitos_map: dict,
+    nombres_usuario: dict | None = None,
 ) -> dict:
     alumno = alumnos_map.get(detalle.id_alumno)
     modalidad = modalidades_map.get(detalle.id_modalidad_academica)
@@ -396,6 +446,11 @@ def _serializar_postulante(
     control_data = []
     for c in controles:
         requisito = requisitos_map.get(c.id_requisito)
+        revisado_por = (
+            nombres_usuario.get(c.revisado_por_id_usuario)
+            if nombres_usuario is not None
+            else nombre_usuario(db, c.revisado_por_id_usuario)
+        )
         control_data.append({
             "id_control_documentacion": c.id_control_documentacion,
             "id_requisito": c.id_requisito,
@@ -405,7 +460,7 @@ def _serializar_postulante(
             "fecha_entrega": str(c.fecha_entrega) if c.fecha_entrega else None,
             "fecha_revision": str(c.fecha_revision) if c.fecha_revision else None,
             "revisado_por_id_usuario": c.revisado_por_id_usuario,
-            "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
+            "revisado_por": revisado_por,
             "observaciones": c.observaciones,
             "requisito_nombre": requisito.nombre if requisito else f"Requisito #{c.id_requisito}",
         })
@@ -435,7 +490,7 @@ def _serializar_postulante(
     }
 
 
-def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tuple[dict, dict, dict, dict, dict]:
+def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tuple[dict, dict, dict, dict, dict, dict]:
     alumno_ids = {d.id_alumno for d in detalles}
     modalidad_ids = {d.id_modalidad_academica for d in detalles}
     carrera_ids = {d.id_carrera for d in detalles if d.id_carrera}
@@ -473,7 +528,10 @@ def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tu
         for r in db.query(Requisito).filter(Requisito.id_requisito.in_(requisito_ids)).all()
     } if requisito_ids else {}
 
-    return alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map
+    revisor_ids = {c.revisado_por_id_usuario for c in controles_all if c.revisado_por_id_usuario}
+    nombres_usuario = nombres_usuarios_batch(db, revisor_ids)
+
+    return alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario
 
 
 @router.get("/{id}/postulantes")
@@ -491,9 +549,9 @@ def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user
     if not detalles:
         return []
 
-    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map = _mapas_postulantes(db, detalles)
+    alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario = _mapas_postulantes(db, detalles)
 
     return [
-        _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map)
+        _serializar_postulante(db, detalle, alumnos_map, modalidades_map, carreras_map, controles_por_detalle, requisitos_map, nombres_usuario)
         for detalle in detalles
     ]

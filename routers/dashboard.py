@@ -1,11 +1,12 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.programa import Programa
+from models.programa_version import ProgramaVersion
 from models.docente import Docente
 from models.tipo_programa import TipoPrograma
 from models.alumno import Alumno
@@ -140,19 +141,39 @@ def cronograma(db: Session = Depends(get_db), current_user: UserResponse = Depen
     """Módulos de todas las ediciones activas (no finalizadas) con días
     restantes hasta su inicio/fin para el cronograma del dashboard."""
     hoy = date.today()
-    ediciones = db.query(ProgramaVersionEdicion).filter(
-        ProgramaVersionEdicion.estado != "finalizado",
-    ).order_by(ProgramaVersionEdicion.anio, ProgramaVersionEdicion.semestre, ProgramaVersionEdicion.edicion).all()
+    ediciones = (
+        db.query(ProgramaVersionEdicion)
+        .options(
+            joinedload(ProgramaVersionEdicion.programa_version)
+            .joinedload(ProgramaVersion.programa)
+            .joinedload(Programa.tipo_programa)
+        )
+        .filter(ProgramaVersionEdicion.estado != "finalizado")
+        .order_by(ProgramaVersionEdicion.anio, ProgramaVersionEdicion.semestre, ProgramaVersionEdicion.edicion)
+        .all()
+    )
 
-    return [_serializar_edicion_cronograma(db, pve, hoy) for pve in ediciones]
+    edicion_ids = [e.id_programa_version_edicion for e in ediciones]
+    modulos_todos = (
+        db.query(DetalleProgramaModulo)
+        .options(joinedload(DetalleProgramaModulo.modulo))
+        .filter(DetalleProgramaModulo.id_programa_version_edicion.in_(edicion_ids))
+        .order_by(DetalleProgramaModulo.orden)
+        .all()
+    ) if edicion_ids else []
+    modulos_por_edicion: dict[int, list] = {}
+    for dpm in modulos_todos:
+        modulos_por_edicion.setdefault(dpm.id_programa_version_edicion, []).append(dpm)
+
+    return [
+        _serializar_edicion_cronograma(pve, modulos_por_edicion.get(pve.id_programa_version_edicion, []), hoy)
+        for pve in ediciones
+    ]
 
 
-def _serializar_edicion_cronograma(db: Session, pve: ProgramaVersionEdicion, hoy: date) -> dict:
+def _serializar_edicion_cronograma(pve: ProgramaVersionEdicion, modulos: list, hoy: date) -> dict:
     pv = pve.programa_version
     programa = pv.programa if pv else None
-    modulos = db.query(DetalleProgramaModulo).filter(
-        DetalleProgramaModulo.id_programa_version_edicion == pve.id_programa_version_edicion,
-    ).order_by(DetalleProgramaModulo.orden).all()
 
     return {
         "id_programa_version_edicion": pve.id_programa_version_edicion,

@@ -2,7 +2,7 @@ from sqlalchemy.orm import Session
 
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.programa_version_edicion import ProgramaVersionEdicion
-from routers.pagos.matriz import _estado_financiero
+from routers.pagos.matriz import _estado_financiero, _PrefetchFinanciero
 
 
 def saldo_pendiente_dpas(db: Session, id_edicion: int, dpas: list) -> dict:
@@ -24,9 +24,10 @@ def saldo_pendiente_dpas(db: Session, id_edicion: int, dpas: list) -> dict:
         DetalleProgramaModulo.id_programa_version_edicion == id_edicion
     ).order_by(DetalleProgramaModulo.orden).all()
 
+    prefetch = _PrefetchFinanciero(db, [d.id_detalle_programa_alumno for d in dpas])
     saldos: dict = {}
     for d in dpas:
-        est = _estado_financiero(db, d, dpm_list, precio, matricula)
+        est = _estado_financiero(db, d, dpm_list, precio, matricula, prefetch=prefetch)
         total_esperado = est["matricula_esperado"] + est["total_esperado_cuotas"]
         saldo = round(total_esperado - est["total_pagado"], 2)
         saldos[d.id_detalle_programa_alumno] = saldo
@@ -55,9 +56,10 @@ def estado_pagos_por_dpa(db: Session, id_edicion: int, dpas: list) -> dict:
         DetalleProgramaModulo.id_programa_version_edicion == id_edicion
     ).order_by(DetalleProgramaModulo.orden).all()
 
+    prefetch = _PrefetchFinanciero(db, [d.id_detalle_programa_alumno for d in dpas])
     resultado: dict = {}
     for d in dpas:
-        est = _estado_financiero(db, d, dpm_list, precio, matricula)
+        est = _estado_financiero(db, d, dpm_list, precio, matricula, prefetch=prefetch)
         total_esperado = est["matricula_esperado"] + est["total_esperado_cuotas"]
         saldo = round(total_esperado - est["total_pagado"], 2)
         pagos_modulos = {

@@ -1,5 +1,20 @@
+from datetime import date
 from enum import Enum
 import math
+
+EDAD_MINIMA_ANIOS = 12
+
+
+def validar_edad_minima(fecha_nacimiento: date) -> date:
+    hoy = date.today()
+    edad = hoy.year - fecha_nacimiento.year - (
+        (hoy.month, hoy.day) < (fecha_nacimiento.month, fecha_nacimiento.day)
+    )
+    if fecha_nacimiento > hoy:
+        raise ValueError("La fecha de nacimiento no puede ser futura")
+    if edad < EDAD_MINIMA_ANIOS:
+        raise ValueError(f"Debe tener al menos {EDAD_MINIMA_ANIOS} años")
+    return fecha_nacimiento
 
 
 class GeneroEnum(str, Enum):
@@ -14,7 +29,7 @@ class ExpedidoEnum(str, Enum):
     ch = "CH"
     oru = "OR"
     pt = "PT"
-    trj = "TRJ"
+    trj = "TJ"
     bn = "BN"
     pd = "PD"
 

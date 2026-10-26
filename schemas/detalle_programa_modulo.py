@@ -65,6 +65,7 @@ class DetalleProgramaModuloResponse(DetalleProgramaModuloBase):
     id_detalle_programa_modulo: int
     id_programa_version: int
     id_programa: int
+    id_tipo_programa: int
     edicion: int
     programa_nombre: str
     programa_version_numero: int

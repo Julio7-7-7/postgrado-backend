@@ -47,52 +47,6 @@ def _resolver_rol(db_, nombre_canonico):
     return None
 
 
-def _crear_usuario_admin(email, password, ci, nombre, apellido):
-    usuario = db.query(Usuario).filter(Usuario.email == email).first()
-    if not usuario:
-        usuario = Usuario(email=email, password_hash=pwd_context.hash(password), activo=True)
-        db.add(usuario)
-        db.commit()
-        db.refresh(usuario)
-        print(f"  ✅ Usuario: {email}")
-    else:
-        print(f"  🔄 Usuario ya existe: {email}")
-
-    rol_admin = db.query(Rol).filter(Rol.nombre == "adm_informatico").first()
-    vinculo = db.query(UsuarioRol).filter(
-        UsuarioRol.id_usuario == usuario.id_usuario,
-        UsuarioRol.id_rol == rol_admin.id_rol,
-    ).first()
-    if not vinculo:
-        db.add(UsuarioRol(
-            id_usuario=usuario.id_usuario,
-            id_rol=rol_admin.id_rol,
-            rol_activo=True,
-        ))
-        db.commit()
-        print("  ✅ Role asignado: adm_informatico (acceso total)")
-    else:
-        print("  🔄 Role ya asignado: adm_informatico (acceso total)")
-
-    persona = db.query(Persona).filter(Persona.id_usuario == usuario.id_usuario).first()
-    if not persona:
-        persona, _ = get_or_create(
-            Persona,
-            correo=email,
-            defaults={"ci": ci, "nombre": nombre, "apellido": apellido, "celular": "70000000"},
-        )
-        if not persona.id_usuario:
-            persona.id_usuario = usuario.id_usuario
-            db.commit()
-
-    get_or_create(
-        Administrativo,
-        id_persona=persona.id_persona,
-        defaults={"cargo": "Administrador Informático"},
-    )
-    print(f"  ✅ Perfil administrativo: {nombre} {apellido}")
-
-
 def seed():
     roles_data = {
         "adm_informatico": "Acceso total al sistema. Gestiona roles, usuarios y configuración.",
@@ -128,6 +82,7 @@ def seed():
 
         "tipos_programa.ver", "tipos_programa.crear", "tipos_programa.editar",
         "disposicion_horas.ver", "disposicion_horas.crear",
+        "escala_calificacion.ver", "escala_calificacion.crear",
         "modalidades_academicas.ver", "modalidades_academicas.crear", "modalidades_academicas.editar",
         "carreras.ver", "carreras.crear", "carreras.editar",
         "requisitos.ver", "requisitos.crear", "requisitos.editar", "requisitos.eliminar",
@@ -178,6 +133,7 @@ def seed():
             "programacion_modulo.ver", "programacion_modulo.crear", "programacion_modulo.editar",
             "horarios.ver", "horarios.crear", "horarios.editar",
             "disposicion_horas.ver", "disposicion_horas.crear",
+            "escala_calificacion.ver", "escala_calificacion.crear",
             "alumnos.ver", "alumnos.crear", "alumnos.editar",
             "carreras.ver", "carreras.crear", "carreras.editar",
             # El flujo de Inscripción/Incorporación lee Modalidad Académica y
@@ -216,7 +172,6 @@ def seed():
 
         "adm_contable": [
             "dashboard.ver",
-            "alumnos.ver", "alumnos.editar",
             "pagos.ver", "pagos.registrar", "pagos.anular",
             "historial.ver",
             # Informe Económico/Pagos leen Programa/Versión/Edición/Tipo de
@@ -227,6 +182,14 @@ def seed():
             # ya está abierta a cualquier logueado (ver comentario en
             # routers/academicos/programas.py y AGENTS.md). Tenerlos acá solo
             # le agregaría botones de navbar que no le corresponden.
+            # Mismo criterio para alumnos.ver/alumnos.editar (bug real
+            # 2026-10-19): los 3 endpoints reales de pagos que leen datos de
+            # alumno (resumen_ediciones, pagos_por_edicion, buscar_alumnos de
+            # routers/pagos/matriz.py) solo exigen pagos.ver — nunca
+            # alumnos.ver. Tenerlos acá no sumaba nada funcional y solo le
+            # exponía en el navbar Admisión/Inscripción/Reincorporaciones/
+            # Migraciones/Solicitudes, dominios ajenos a "Registra y consulta
+            # pagos de estudiantes".
         ],
 
         "adm_director": [
@@ -250,6 +213,7 @@ def seed():
             "carreras.ver",
             "tipos_programa.ver",
             "disposicion_horas.ver",
+            "escala_calificacion.ver",
             "requisitos.ver",
         ],
 
@@ -277,7 +241,6 @@ def seed():
 
         "alumno": [
             "dashboard.ver",
-            "alumnos.ver",
             "notas.ver",
             "programas.ver",
             "versiones.ver",
@@ -338,6 +301,20 @@ def seed():
         huecos = permisos_faltantes(permisos_rol)
         for codigo, faltan in huecos.items():
             print(f"  ⚠ {nombre_rol} tiene '{codigo}' pero no {faltan}, que necesita para funcionar")
+
+    # Verificación final: hace explícito y ruidoso cualquier gap entre la lista
+    # de permisos del código y lo que efectivamente quedó en la BD. Esto existe
+    # porque pasó en producción (2026-10-07): corrieron el seed y "permisos.ver"
+    # seguía mostrando menos de los esperados — sin esto, la discrepancia era
+    # invisible hasta que alguien pegaba contra un endpoint y recibía un 403.
+    codigos_en_bd = {p.codigo for p in db.query(Permiso).all()}
+    codigos_esperados = set(permisos)
+    faltantes_en_bd = codigos_esperados - codigos_en_bd
+    if faltantes_en_bd:
+        print(f"  ❌ FALTAN {len(faltantes_en_bd)}/{len(codigos_esperados)} permisos en la BD tras sembrar: {sorted(faltantes_en_bd)}")
+        print("     Esto NO debería pasar — revisar si el seed se está corriendo contra la BD/código correctos.")
+    else:
+        print(f"  ✅ Los {len(codigos_esperados)} permisos del código están en la BD.")
 
     modalidad_ed_continua = db.query(ModalidadAcademica).filter(
         ModalidadAcademica.nombre_modalidad == "Educación Continua"
@@ -448,15 +425,15 @@ def seed():
         print("  🔄 Requisito (descuento): Media Beca UAGRM")
 
     tipos_programa_data = [
-        {"nombre": "Diplomado", "duracion_minima_meses": 6},
-        {"nombre": "Maestría", "duracion_minima_meses": 18},
-        {"nombre": "Curso", "duracion_minima_meses": 3},
+        {"nombre": "Diplomado", "duracion_minima_dias": 180},
+        {"nombre": "Maestría", "duracion_minima_dias": 540},
+        {"nombre": "Curso", "duracion_minima_dias": 90},
     ]
     tipos_programa = {}
     for tp_data in tipos_programa_data:
         tp = db.query(TipoPrograma).filter(TipoPrograma.nombre == tp_data["nombre"]).first()
         if not tp:
-            tp = TipoPrograma(nombre=tp_data["nombre"], duracion_minima_meses=tp_data["duracion_minima_meses"], estado="activo")
+            tp = TipoPrograma(nombre=tp_data["nombre"], duracion_minima_dias=tp_data["duracion_minima_dias"], estado="activo")
             db.add(tp)
             db.commit()
             db.refresh(tp)
@@ -649,16 +626,8 @@ def seed():
         cfg["crear_perfil"](usuario)
         print(f"  ✅ Perfil creado: {nombre_rol}")
 
-    _crear_usuario_admin(
-        email="admin2@ejemplo.com",
-        password="admin",
-        ci="88888888",
-        nombre="Benjamin",
-        apellido="Vaca",
-    )
-
     db.close()
-    print("\nSeed completado: catálogos + roles/permisos + admins (Julio multi-rol y Benjamin).")
+    print("\nSeed completado: catálogos + roles/permisos + usuario único (Julio multi-rol).")
 
 
 def _descripcion_permiso(codigo: str) -> str:
@@ -708,7 +677,9 @@ def _descripcion_permiso(codigo: str) -> str:
         "tipos_programa.crear": "Crear tipos de programa",
         "tipos_programa.editar": "Editar tipos de programa",
         "disposicion_horas.ver": "Ver disposición de horas por tipo de programa",
-        "disposicion_horas.crear": "Crear/activar disposición de horas por tipo de programa",
+        "disposicion_horas.crear": "Crear disposición de horas por tipo de programa (activa la nueva, desactiva la anterior)",
+        "escala_calificacion.ver": "Ver escala de calificación por tipo de programa",
+        "escala_calificacion.crear": "Crear/activar escala de calificación por tipo de programa",
         "modalidades_academicas.ver": "Ver modalidades académicas",
         "modalidades_academicas.editar": "Editar modalidades académicas",
         "carreras.ver": "Ver carreras",

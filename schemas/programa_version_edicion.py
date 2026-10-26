@@ -129,6 +129,8 @@ class ProgramaVersionEdicionResponse(ProgramaVersionEdicionBase):
     gestion: str
     programa_version: ProgramaVersionResponse
     modalidad: ModalidadEnum
+    id_escala_calificacion: int | None = None
+    id_disposicion_horas: int | None = None
     created_at: datetime
     updated_at: datetime
 

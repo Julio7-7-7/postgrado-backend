@@ -1,7 +1,7 @@
 import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from database import get_db
 from dependencies import get_current_user, require_permiso
@@ -15,6 +15,8 @@ from models.modulo import Modulo
 from models.nota import Nota
 from models.orden_pago import OrdenPago
 from models.pago import Pago
+from models.programa import Programa
+from models.programa_version import ProgramaVersion
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.transaccion_pago import TransaccionPago
 from models.usuario import Usuario
@@ -62,11 +64,23 @@ def _contexto(db: Session, detalle: DetalleProgramaAlumno) -> dict:
     }
 
 
-def _serializar_orden(db: Session, orden: OrdenPago) -> dict:
-    detalle = db.query(DetalleProgramaAlumno).filter(
-        DetalleProgramaAlumno.id_detalle_programa_alumno == orden.id_detalle_programa_alumno
-    ).first()
-    contexto = _contexto(db, detalle) if detalle else {"alumno": None, "edicion": None}
+def _serializar_orden(db: Session, orden: OrdenPago, *, contexto_pre: dict | None = None) -> dict:
+    """Sin `contexto_pre` (default), hace sus propias consultas — el
+    comportamiento de siempre, para cuando se serializa una sola orden. Con
+    `contexto_pre` (ver _contextos_ordenes_batch), usa datos ya cargados por
+    lote para varias órdenes a la vez — mismo resultado, sin repetir
+    consultas por orden."""
+    if contexto_pre is not None:
+        contexto = contexto_pre["contexto"]
+        anulado_por = contexto_pre["anulado_por"]
+        creado_por = contexto_pre["creado_por"]
+    else:
+        detalle = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == orden.id_detalle_programa_alumno
+        ).first()
+        contexto = _contexto(db, detalle) if detalle else {"alumno": None, "edicion": None}
+        anulado_por = _nombre_usuario(db, orden.anulado_por_id_usuario)
+        creado_por = _nombre_usuario(db, orden.creado_por_id_usuario)
     return {
         "id_orden_pago": orden.id_orden_pago,
         "numero": orden.numero,
@@ -77,10 +91,10 @@ def _serializar_orden(db: Session, orden: OrdenPago) -> dict:
         "estado": orden.estado,
         "motivo_anulacion": orden.motivo_anulacion,
         "anulado_por_id_usuario": orden.anulado_por_id_usuario,
-        "anulado_por": _nombre_usuario(db, orden.anulado_por_id_usuario),
+        "anulado_por": anulado_por,
         "anulado_fecha": orden.anulado_fecha.isoformat() if orden.anulado_fecha else None,
         "creado_por_id_usuario": orden.creado_por_id_usuario,
-        "creado_por": _nombre_usuario(db, orden.creado_por_id_usuario),
+        "creado_por": creado_por,
         "created_at": orden.created_at.isoformat() if orden.created_at else None,
         "updated_at": orden.updated_at.isoformat() if orden.updated_at else None,
         "id_transaccion": orden.transaccion.id_transaccion if orden.transaccion else None,
@@ -138,8 +152,123 @@ def _cargar_movimientos(db: Session, dpa_ids: list[int]) -> list[tuple[Pago, Tra
     return [(p, t) for p, t in filas]
 
 
-def _estado_financiero(db: Session, detalle, dpm_list: list, precio: float, matricula: float = 0.0) -> dict:
-    """Expecteds + pagado por cuota/matrícula para un alumno (incluye pagos de ediciones origen)."""
+def _notas_batch(db: Session, dpa_ids: list[int]) -> dict[int, list]:
+    """Notas de varios alumnos en una sola consulta, agrupadas por DPA —
+    para no pagar una consulta por alumno cuando se recorre una edición
+    entera (ver resumen_ediciones)."""
+    if not dpa_ids:
+        return {}
+    resultado: dict[int, list] = {}
+    for n in db.query(Nota).filter(Nota.id_detalle_programa_alumno.in_(dpa_ids)).all():
+        resultado.setdefault(n.id_detalle_programa_alumno, []).append(n)
+    return resultado
+
+
+def _origenes_transitivos_batch(db: Session, dpa_ids: list[int]) -> dict[int, list[int]]:
+    """Versión por lote de _origenes_transitivos(): mismo resultado, mismo
+    orden de descubrimiento por alumno (BFS), pero resuelve cada nivel del
+    BFS con UNA consulta compartida entre todos los alumnos en vez de una
+    consulta por alumno por nivel."""
+    resultado: dict[int, list[int]] = {d: [] for d in dpa_ids}
+    vistos: dict[int, set[int]] = {d: {d} for d in dpa_ids}
+    frontera: dict[int, list[int]] = {d: [d] for d in dpa_ids}
+
+    while True:
+        activos = {d: lst for d, lst in frontera.items() if lst}
+        if not activos:
+            break
+        todos_destinos = {x for lst in activos.values() for x in lst}
+        filas = db.query(
+            HistorialInscripcion.id_detalle_destino, HistorialInscripcion.id_detalle_origen
+        ).filter(HistorialInscripcion.id_detalle_destino.in_(todos_destinos)).all()
+        edges: dict[int, list[int]] = {}
+        for dest, orig in filas:
+            edges.setdefault(dest, []).append(orig)
+
+        nueva_frontera: dict[int, list[int]] = {}
+        for d, nivel_actual in activos.items():
+            siguientes = []
+            for actual in nivel_actual:
+                for o in edges.get(actual, []):
+                    if o not in vistos[d]:
+                        vistos[d].add(o)
+                        resultado[d].append(o)
+                        siguientes.append(o)
+            if siguientes:
+                nueva_frontera[d] = siguientes
+        frontera = nueva_frontera
+
+    return resultado
+
+
+def _movimientos_batch(db: Session, dpa_ids: list[int]) -> dict[int, list[tuple[Pago, TransaccionPago]]]:
+    """Versión por lote de _cargar_movimientos(): una sola consulta para
+    todos los DPAs dados (propios + orígenes de todos los alumnos de la
+    edición), agrupada por DPA."""
+    if not dpa_ids:
+        return {}
+    resultado: dict[int, list[tuple[Pago, TransaccionPago]]] = {}
+    filas = (
+        db.query(Pago, TransaccionPago)
+        .join(TransaccionPago, TransaccionPago.id_transaccion == Pago.id_transaccion)
+        .filter(TransaccionPago.id_detalle_programa_alumno.in_(dpa_ids))
+        .all()
+    )
+    for p, t in filas:
+        resultado.setdefault(t.id_detalle_programa_alumno, []).append((p, t))
+    return resultado
+
+
+class _PrefetchFinanciero:
+    """Datos de notas/migraciones/pagos de TODOS los alumnos de una edición,
+    cargados por lote (ver _notas_batch/_origenes_transitivos_batch/
+    _movimientos_batch) — se le pasa a _estado_financiero() para que no
+    repita una consulta por alumno. Mismo resultado que sin prefetch, solo
+    cambia de dónde sale el dato."""
+
+    def __init__(self, db: Session, dpa_ids: list[int]):
+        self.notas = _notas_batch(db, dpa_ids)
+        self.origenes = _origenes_transitivos_batch(db, dpa_ids)
+        todos_origenes = {o for lst in self.origenes.values() for o in lst}
+        self.movimientos = _movimientos_batch(db, list(set(dpa_ids) | todos_origenes))
+
+        if todos_origenes:
+            origin_dpas = db.query(DetalleProgramaAlumno).filter(
+                DetalleProgramaAlumno.id_detalle_programa_alumno.in_(todos_origenes)
+            ).all()
+            self.dpas_por_id = {d.id_detalle_programa_alumno: d for d in origin_dpas}
+            origin_edicion_ids = {d.id_programa_version_edicion for d in origin_dpas}
+            ediciones = db.query(ProgramaVersionEdicion).filter(
+                ProgramaVersionEdicion.id_programa_version_edicion.in_(origin_edicion_ids)
+            ).all() if origin_edicion_ids else []
+            self.ediciones_por_id = {e.id_programa_version_edicion: e for e in ediciones}
+            origin_dpm_ids = {
+                p.id_detalle_programa_modulo
+                for o in todos_origenes
+                for p, _ in self.movimientos.get(o, [])
+                if p.id_detalle_programa_modulo
+            }
+            dpms = db.query(DetalleProgramaModulo).filter(
+                DetalleProgramaModulo.id_detalle_programa_modulo.in_(origin_dpm_ids)
+            ).all() if origin_dpm_ids else []
+            self.dpms_por_id = {d.id_detalle_programa_modulo: d for d in dpms}
+        else:
+            self.dpas_por_id = {}
+            self.ediciones_por_id = {}
+            self.dpms_por_id = {}
+
+
+def _estado_financiero(
+    db: Session, detalle, dpm_list: list, precio: float, matricula: float = 0.0,
+    *, prefetch: "_PrefetchFinanciero | None" = None,
+) -> dict:
+    """Expecteds + pagado por cuota/matrícula para un alumno (incluye pagos de ediciones origen).
+
+    Sin `prefetch` (default), hace sus propias consultas por alumno — el
+    comportamiento de siempre, usado por la matriz de una sola edición. Con
+    `prefetch` (ver _PrefetchFinanciero), usa datos ya cargados por lote
+    para toda la edición — mismo resultado, usado por resumen_ediciones()
+    para no pagar una consulta por alumno al recorrer todas las ediciones."""
     dpm_por_id = {d.id_detalle_programa_modulo: d for d in dpm_list}
     dpm_dest_por_id_modulo = {d.id_modulo: d for d in dpm_list}
     dpm_dest_por_orden = {d.orden: d for d in dpm_list}
@@ -147,9 +276,12 @@ def _estado_financiero(db: Session, detalle, dpm_list: list, precio: float, matr
     beca_activa = bool(detalle.id_tipo_descuento)
     beca_motivo = None
     beca_tipo = detalle.tipo_descuento.nombre if detalle.tipo_descuento else None
-    notas = db.query(Nota).filter(
-        Nota.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno
-    ).all()
+    if prefetch is not None:
+        notas = prefetch.notas.get(detalle.id_detalle_programa_alumno, [])
+    else:
+        notas = db.query(Nota).filter(
+            Nota.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno
+        ).all()
     for n in notas:
         dpm = dpm_por_id.get(n.id_detalle_programa_modulo)
         if dpm and dpm.estado == "finalizado":
@@ -166,28 +298,48 @@ def _estado_financiero(db: Session, detalle, dpm_list: list, precio: float, matr
     factor = (1 - desc / 100.0) if beca_activa else 1.0
     expecteds, total_esperado_cuotas = _expecteds_cuotas(precio, factor, dpm_list)
 
-    origen_ids = _origenes_transitivos(db, detalle.id_detalle_programa_alumno)
+    if prefetch is not None:
+        origen_ids = prefetch.origenes.get(detalle.id_detalle_programa_alumno, [])
+    else:
+        origen_ids = _origenes_transitivos(db, detalle.id_detalle_programa_alumno)
     origin_dpm_por_id: dict[int, DetalleProgramaModulo] = {}
     origin_edicion_por_dpa: dict[int, dict] = {}
     if origen_ids:
-        origin_dpas = db.query(DetalleProgramaAlumno).filter(
-            DetalleProgramaAlumno.id_detalle_programa_alumno.in_(origen_ids)
-        ).all() if origen_ids else []
-        origin_edicion_ids = {d.id_programa_version_edicion for d in origin_dpas}
-        origin_ediciones = db.query(ProgramaVersionEdicion).filter(
-            ProgramaVersionEdicion.id_programa_version_edicion.in_(origin_edicion_ids)
-        ).all() if origin_edicion_ids else []
-        edicion_por_id = {e.id_programa_version_edicion: e for e in origin_ediciones}
+        if prefetch is not None:
+            origin_dpas = [prefetch.dpas_por_id[o] for o in origen_ids if o in prefetch.dpas_por_id]
+            edicion_por_id = prefetch.ediciones_por_id
+        else:
+            origin_dpas = db.query(DetalleProgramaAlumno).filter(
+                DetalleProgramaAlumno.id_detalle_programa_alumno.in_(origen_ids)
+            ).all()
+            origin_edicion_ids = {d.id_programa_version_edicion for d in origin_dpas}
+            origin_ediciones = db.query(ProgramaVersionEdicion).filter(
+                ProgramaVersionEdicion.id_programa_version_edicion.in_(origin_edicion_ids)
+            ).all() if origin_edicion_ids else []
+            edicion_por_id = {e.id_programa_version_edicion: e for e in origin_ediciones}
         for d in origin_dpas:
             e = edicion_por_id.get(d.id_programa_version_edicion)
             origin_edicion_por_dpa[d.id_detalle_programa_alumno] = (
                 {"edicion": e.edicion, "anio": e.anio, "semestre": e.semestre} if e else None
             )
-        origin_dpm_ids = {p.id_detalle_programa_modulo for p, _ in _cargar_movimientos(db, origen_ids) if p.id_detalle_programa_modulo}
-        origin_dpms = db.query(DetalleProgramaModulo).filter(
-            DetalleProgramaModulo.id_detalle_programa_modulo.in_(origin_dpm_ids)
-        ).all() if origin_dpm_ids else []
-        origin_dpm_por_id = {d.id_detalle_programa_modulo: d for d in origin_dpms}
+        if prefetch is not None:
+            origin_dpm_ids = {
+                p.id_detalle_programa_modulo
+                for o in origen_ids
+                for p, _ in prefetch.movimientos.get(o, [])
+                if p.id_detalle_programa_modulo
+            }
+            origin_dpm_por_id = {
+                dpm_id: prefetch.dpms_por_id[dpm_id]
+                for dpm_id in origin_dpm_ids
+                if dpm_id in prefetch.dpms_por_id
+            }
+        else:
+            origin_dpm_ids = {p.id_detalle_programa_modulo for p, _ in _cargar_movimientos(db, origen_ids) if p.id_detalle_programa_modulo}
+            origin_dpms = db.query(DetalleProgramaModulo).filter(
+                DetalleProgramaModulo.id_detalle_programa_modulo.in_(origin_dpm_ids)
+            ).all() if origin_dpm_ids else []
+            origin_dpm_por_id = {d.id_detalle_programa_modulo: d for d in origin_dpms}
 
     pagado_por_dpm: dict[int, float] = {d.id_detalle_programa_modulo: 0.0 for d in dpm_list}
     cuota_pagos: dict[int, list] = {d.id_detalle_programa_modulo: [] for d in dpm_list}
@@ -238,10 +390,14 @@ def _estado_financiero(db: Session, detalle, dpm_list: list, precio: float, matr
         if target != "matricula" and target in pagado_por_dpm:
             pagado_por_dpm[target] += float(p.monto)
 
-    movimientos = _cargar_movimientos(db, [detalle.id_detalle_programa_alumno])
+    if prefetch is not None:
+        movimientos = prefetch.movimientos.get(detalle.id_detalle_programa_alumno, [])
+        movimientos_origen = [m for o in origen_ids for m in prefetch.movimientos.get(o, [])]
+    else:
+        movimientos = _cargar_movimientos(db, [detalle.id_detalle_programa_alumno])
+        movimientos_origen = _cargar_movimientos(db, origen_ids)
     for p, t in movimientos:
         _aplicar(p, t, False)
-    movimientos_origen = _cargar_movimientos(db, origen_ids)
     for p, t in movimientos_origen:
         _aplicar(p, t, True)
 
@@ -339,10 +495,21 @@ def _serializar_fila(
     precio: float,
     matricula: float,
     ordenes_emitidas: dict[int, dict],
+    *,
+    alumnos_por_id: dict[int, "Alumno"] | None = None,
+    prefetch: "_PrefetchFinanciero | None" = None,
 ) -> dict:
-    """Fila de la matriz de pagos para un DPA (reusado por por-edicion y buscar)."""
-    alumno = db.query(Alumno).filter(Alumno.id_alumno == detalle.id_alumno).first()
-    est = _estado_financiero(db, detalle, dpm_list, precio, matricula)
+    """Fila de la matriz de pagos para un DPA (reusado por por-edicion y buscar).
+
+    Sin `alumnos_por_id`/`prefetch` (default), consulta por su cuenta — el
+    comportamiento de siempre. Con ambos cargados por lote (ver
+    _PrefetchFinanciero, y el batch de Alumno hecho por el caller), no repite
+    consultas por cada fila de la matriz."""
+    if alumnos_por_id is not None:
+        alumno = alumnos_por_id.get(detalle.id_alumno)
+    else:
+        alumno = db.query(Alumno).filter(Alumno.id_alumno == detalle.id_alumno).first()
+    est = _estado_financiero(db, detalle, dpm_list, precio, matricula, prefetch=prefetch)
 
     total_esperado = round(est["matricula_esperado"] + est["total_esperado_cuotas"], 2)
     pct_total = round(min(100.0, est["total_pagado"] / total_esperado * 100), 1) if total_esperado else 0.0
@@ -406,6 +573,155 @@ def _nombre_usuario(db: Session, id_usuario: int | None) -> str | None:
     return usr.email if usr else None
 
 
+def _modulos_batch(db: Session, dpm_list: list) -> list[dict]:
+    """Nombre/sigla de módulo para varios DPM de una sola consulta — antes era
+    una consulta a Modulo por cada fila de dpm_list."""
+    if not dpm_list:
+        return []
+    mod_ids = {d.id_modulo for d in dpm_list}
+    mod_por_id = {m.id_modulo: m for m in db.query(Modulo).filter(Modulo.id_modulo.in_(mod_ids)).all()}
+    return [
+        {
+            "id_detalle_programa_modulo": d.id_detalle_programa_modulo,
+            "id_modulo": d.id_modulo,
+            "nombre": mod_por_id[d.id_modulo].nombre_modulo if d.id_modulo in mod_por_id else f"Módulo #{d.id_modulo}",
+            "sigla": mod_por_id[d.id_modulo].sigla if d.id_modulo in mod_por_id else "",
+            "orden": d.orden,
+        }
+        for d in dpm_list
+    ]
+
+
+def _nombres_usuarios_batch(db: Session, ids_usuario: set[int]) -> dict[int, str]:
+    """Versión por lote de _nombre_usuario(): dos consultas para todos los
+    ids en vez de hasta dos consultas por id."""
+    ids_usuario = {i for i in ids_usuario if i}
+    if not ids_usuario:
+        return {}
+    resultado: dict[int, str] = {}
+    admins = (
+        db.query(Administrativo, Persona)
+        .join(Persona, Administrativo.id_persona == Persona.id_persona)
+        .filter(Persona.id_usuario.in_(ids_usuario))
+        .all()
+    )
+    for adm, persona in admins:
+        resultado[persona.id_usuario] = f"{adm.nombre} {adm.apellido}".strip()
+    faltan = ids_usuario - resultado.keys()
+    if faltan:
+        for u in db.query(Usuario).filter(Usuario.id_usuario.in_(faltan)).all():
+            resultado[u.id_usuario] = u.email
+    return resultado
+
+
+def _contextos_ordenes_batch(db: Session, ordenes: list) -> dict[int, dict]:
+    """Contexto (alumno + edición) y nombres de creado_por/anulado_por para
+    varias órdenes de pago de una sola tanda de consultas — versión por lote
+    de _contexto()/_nombre_usuario(), antes repetidas por cada orden (hasta
+    ~5 consultas c/u: DetalleProgramaAlumno, Alumno, ProgramaVersionEdicion,
+    y dos _nombre_usuario). Usado por _serializar_orden(contexto_pre=...)."""
+    dpa_ids = {o.id_detalle_programa_alumno for o in ordenes}
+    detalles = (
+        db.query(DetalleProgramaAlumno)
+        .filter(DetalleProgramaAlumno.id_detalle_programa_alumno.in_(dpa_ids))
+        .all()
+    ) if dpa_ids else []
+    detalle_por_id = {d.id_detalle_programa_alumno: d for d in detalles}
+
+    alumno_ids = {d.id_alumno for d in detalles}
+    alumno_por_id = {
+        a.id_alumno: a for a in db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
+    } if alumno_ids else {}
+
+    edicion_ids = {d.id_programa_version_edicion for d in detalles}
+    ediciones = (
+        db.query(ProgramaVersionEdicion)
+        .options(
+            joinedload(ProgramaVersionEdicion.programa_version)
+            .joinedload(ProgramaVersion.programa)
+            .joinedload(Programa.tipo_programa)
+        )
+        .filter(ProgramaVersionEdicion.id_programa_version_edicion.in_(edicion_ids))
+        .all()
+    ) if edicion_ids else []
+    edicion_por_id = {e.id_programa_version_edicion: e for e in ediciones}
+
+    usuario_ids = {o.anulado_por_id_usuario for o in ordenes if o.anulado_por_id_usuario}
+    usuario_ids |= {o.creado_por_id_usuario for o in ordenes if o.creado_por_id_usuario}
+    nombres = _nombres_usuarios_batch(db, usuario_ids)
+
+    resultado: dict[int, dict] = {}
+    for o in ordenes:
+        detalle = detalle_por_id.get(o.id_detalle_programa_alumno)
+        alumno = alumno_por_id.get(detalle.id_alumno) if detalle else None
+        edicion = edicion_por_id.get(detalle.id_programa_version_edicion) if detalle else None
+        programa = None
+        tipo_programa = None
+        if edicion and edicion.programa_version and edicion.programa_version.programa:
+            programa = edicion.programa_version.programa.nombre_programa
+            tipo_programa = edicion.programa_version.programa.tipo_programa.nombre
+        resultado[o.id_orden_pago] = {
+            "contexto": {
+                "alumno": {
+                    "id_alumno": detalle.id_alumno if detalle else None,
+                    "nombre": alumno.nombre if alumno else "N/A",
+                    "apellido": alumno.apellido if alumno else "N/A",
+                    "ci": alumno.ci if alumno else None,
+                    "numero_registro": alumno.numero_registro if alumno else None,
+                },
+                "edicion": {
+                    "programa": programa,
+                    "tipo_programa": tipo_programa,
+                    "edicion": edicion.edicion if edicion else None,
+                    "anio": edicion.anio if edicion else None,
+                    "semestre": edicion.semestre if edicion else None,
+                },
+            } if detalle else {"alumno": None, "edicion": None},
+            "anulado_por": nombres.get(o.anulado_por_id_usuario) if o.anulado_por_id_usuario else None,
+            "creado_por": nombres.get(o.creado_por_id_usuario) if o.creado_por_id_usuario else None,
+        }
+    return resultado
+
+
+@router.get("/resumen-ediciones")
+def resumen_ediciones(
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("pagos.ver"))
+):
+    """Total recaudado y deuda pendiente por edición, para las tarjetas de
+    /pagos — reusa _estado_financiero() (la misma cuenta que usa la matriz
+    de /pagos/:id) en vez de aproximar con una suma liviana, para no mostrar
+    un monto que después no coincida con el detalle real de la edición."""
+    ediciones = db.query(ProgramaVersionEdicion).all()
+    resultado = []
+    for edicion in ediciones:
+        precio = float(edicion.precio or 0)
+        matricula = float(edicion.matricula or 0)
+        dpm_list = db.query(DetalleProgramaModulo).filter(
+            DetalleProgramaModulo.id_programa_version_edicion == edicion.id_programa_version_edicion
+        ).all()
+        detalles = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_programa_version_edicion == edicion.id_programa_version_edicion,
+            DetalleProgramaAlumno.estado != "retirado",
+        ).all()
+
+        prefetch = _PrefetchFinanciero(db, [d.id_detalle_programa_alumno for d in detalles])
+
+        total_recaudado = 0.0
+        total_esperado_acum = 0.0
+        for detalle in detalles:
+            est = _estado_financiero(db, detalle, dpm_list, precio, matricula, prefetch=prefetch)
+            total_esperado_acum += est["matricula_esperado"] + est["total_esperado_cuotas"]
+            total_recaudado += est["total_pagado"]
+
+        resultado.append({
+            "id_programa_version_edicion": edicion.id_programa_version_edicion,
+            "total_recaudado": round(total_recaudado, 2),
+            "deuda_pendiente": max(0.0, round(total_esperado_acum - total_recaudado, 2)),
+        })
+    return resultado
+
+
 @router.get("/por-edicion/{id_edicion}")
 def pagos_por_edicion(
     id_edicion: int,
@@ -425,20 +741,15 @@ def pagos_por_edicion(
         DetalleProgramaModulo.id_programa_version_edicion == id_edicion
     ).order_by(DetalleProgramaModulo.orden).all()
 
-    modulos = []
-    for dpm in dpm_list:
-        mod = db.query(Modulo).filter(Modulo.id_modulo == dpm.id_modulo).first()
-        modulos.append({
-            "id_detalle_programa_modulo": dpm.id_detalle_programa_modulo,
-            "id_modulo": dpm.id_modulo,
-            "nombre": mod.nombre_modulo if mod else f"Módulo #{dpm.id_modulo}",
-            "sigla": mod.sigla if mod else "",
-            "orden": dpm.orden,
-        })
+    modulos = _modulos_batch(db, dpm_list)
 
-    detalles = db.query(DetalleProgramaAlumno).filter(
-        DetalleProgramaAlumno.id_programa_version_edicion == id_edicion
-    ).order_by(DetalleProgramaAlumno.id_detalle_programa_alumno).all()
+    detalles = (
+        db.query(DetalleProgramaAlumno)
+        .options(joinedload(DetalleProgramaAlumno.tipo_descuento))
+        .filter(DetalleProgramaAlumno.id_programa_version_edicion == id_edicion)
+        .order_by(DetalleProgramaAlumno.id_detalle_programa_alumno)
+        .all()
+    )
 
     dpa_ids = [d.id_detalle_programa_alumno for d in detalles]
     ordenes_emitidas: dict[int, dict] = {}
@@ -447,12 +758,25 @@ def pagos_por_edicion(
             OrdenPago.id_detalle_programa_alumno.in_(dpa_ids),
             OrdenPago.estado == "emitida",
         ).all()
+        contextos = _contextos_ordenes_batch(db, activas)
         for o in activas:
-            ordenes_emitidas[o.id_detalle_programa_alumno] = _serializar_orden(db, o)
+            ordenes_emitidas[o.id_detalle_programa_alumno] = _serializar_orden(
+                db, o, contexto_pre=contextos[o.id_orden_pago]
+            )
 
-    resultado = []
-    for detalle in detalles:
-        resultado.append(_serializar_fila(db, detalle, dpm_list, modulos, precio, matricula, ordenes_emitidas))
+    alumno_ids = {d.id_alumno for d in detalles}
+    alumnos_por_id = {
+        a.id_alumno: a for a in db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
+    } if alumno_ids else {}
+    prefetch = _PrefetchFinanciero(db, dpa_ids)
+
+    resultado = [
+        _serializar_fila(
+            db, detalle, dpm_list, modulos, precio, matricula, ordenes_emitidas,
+            alumnos_por_id=alumnos_por_id, prefetch=prefetch,
+        )
+        for detalle in detalles
+    ]
 
     return {
         "id_programa_version_edicion": id_edicion,
@@ -499,10 +823,23 @@ def buscar_alumnos(
         return {"items": []}
 
     pve_ids = {d.id_programa_version_edicion for d in detalles}
-    ediciones = db.query(ProgramaVersionEdicion).filter(
-        ProgramaVersionEdicion.id_programa_version_edicion.in_(pve_ids)
-    ).all()
-    edicion_por_id = {e.id_programa_version_edicion: e for e in ediciones}
+    ediciones = (
+        db.query(ProgramaVersionEdicion)
+        .options(
+            joinedload(ProgramaVersionEdicion.programa_version)
+            .joinedload(ProgramaVersion.programa)
+            .joinedload(Programa.tipo_programa)
+        )
+        .filter(ProgramaVersionEdicion.id_programa_version_edicion.in_(pve_ids))
+        .all()
+    )
+
+    dpm_todos = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion.in_(pve_ids)
+    ).order_by(DetalleProgramaModulo.orden).all()
+    dpm_por_edicion: dict[int, list] = {}
+    for d in dpm_todos:
+        dpm_por_edicion.setdefault(d.id_programa_version_edicion, []).append(d)
 
     contextos: dict[int, dict] = {}
     modulos_por_edicion: dict[int, tuple[list, list]] = {}
@@ -520,33 +857,34 @@ def buscar_alumnos(
             "precio": float(e.precio or 0),
             "matricula": float(e.matricula or 0),
         }
-        dpm_list = db.query(DetalleProgramaModulo).filter(
-            DetalleProgramaModulo.id_programa_version_edicion == e.id_programa_version_edicion
-        ).order_by(DetalleProgramaModulo.orden).all()
-        modulos = []
-        for dpm in dpm_list:
-            mod = db.query(Modulo).filter(Modulo.id_modulo == dpm.id_modulo).first()
-            modulos.append({
-                "id_detalle_programa_modulo": dpm.id_detalle_programa_modulo,
-                "id_modulo": dpm.id_modulo,
-                "nombre": mod.nombre_modulo if mod else f"Módulo #{dpm.id_modulo}",
-                "sigla": mod.sigla if mod else "",
-                "orden": dpm.orden,
-            })
-        modulos_por_edicion[e.id_programa_version_edicion] = (dpm_list, modulos)
+        dpm_list = dpm_por_edicion.get(e.id_programa_version_edicion, [])
+        modulos_por_edicion[e.id_programa_version_edicion] = (dpm_list, _modulos_batch(db, dpm_list))
 
     dpa_ids = [d.id_detalle_programa_alumno for d in detalles]
     activas = db.query(OrdenPago).filter(
         OrdenPago.id_detalle_programa_alumno.in_(dpa_ids),
         OrdenPago.estado == "emitida",
     ).all()
-    ordenes_emitidas = {o.id_detalle_programa_alumno: _serializar_orden(db, o) for o in activas}
+    contextos_ordenes = _contextos_ordenes_batch(db, activas)
+    ordenes_emitidas = {
+        o.id_detalle_programa_alumno: _serializar_orden(db, o, contexto_pre=contextos_ordenes[o.id_orden_pago])
+        for o in activas
+    }
+
+    alumno_ids = {d.id_alumno for d in detalles}
+    alumnos_por_id = {
+        a.id_alumno: a for a in db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all()
+    } if alumno_ids else {}
+    prefetch = _PrefetchFinanciero(db, dpa_ids)
 
     items = []
     for detalle in detalles:
         ctx = contextos[detalle.id_programa_version_edicion]
         dpm_list, modulos = modulos_por_edicion[detalle.id_programa_version_edicion]
-        fila = _serializar_fila(db, detalle, dpm_list, modulos, ctx["precio"], ctx["matricula"], ordenes_emitidas)
+        fila = _serializar_fila(
+            db, detalle, dpm_list, modulos, ctx["precio"], ctx["matricula"], ordenes_emitidas,
+            alumnos_por_id=alumnos_por_id, prefetch=prefetch,
+        )
         items.append({
             **fila,
             "id_programa_version_edicion": ctx["id_programa_version_edicion"],
@@ -591,14 +929,18 @@ def transcript_pagos(
         dpm_list = db.query(DetalleProgramaModulo).filter(
             DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
         ).order_by(DetalleProgramaModulo.orden).all()
-        modulos_nombre = {}
-        for dpm in dpm_list:
-            mod = db.query(Modulo).filter(Modulo.id_modulo == dpm.id_modulo).first()
-            modulos_nombre[dpm.id_detalle_programa_modulo] = mod.nombre_modulo if mod else ""
+        modulos_nombre = {m["id_detalle_programa_modulo"]: m["nombre"] for m in _modulos_batch(db, dpm_list)}
         orden_por_id = {d.id_detalle_programa_modulo: d.orden for d in dpm_list}
 
+        movimientos = _cargar_movimientos(db, [detalle.id_detalle_programa_alumno])
+        nombres_usuario = _nombres_usuarios_batch(db, {
+            id_usuario
+            for _, t in movimientos
+            for id_usuario in (t.anulado_por_id_usuario, t.creado_por_id_usuario, t.cobrado_por_id_usuario)
+        })
+
         transacciones = []
-        for p, t in _cargar_movimientos(db, [detalle.id_detalle_programa_alumno]):
+        for p, t in movimientos:
             if t.id_transaccion not in {x["id_transaccion"] for x in transacciones}:
                 transacciones.append({
                     "id_transaccion": t.id_transaccion,
@@ -611,13 +953,13 @@ def transcript_pagos(
                     "estado": t.estado,
                     "motivo_anulacion": t.motivo_anulacion,
                     "anulado_fecha": t.anulado_fecha.isoformat() if t.anulado_fecha else None,
-                    "anulado_por": _nombre_usuario(db, t.anulado_por_id_usuario),
-                    "creado_por": _nombre_usuario(db, t.creado_por_id_usuario),
-                    "cobrado_por": _nombre_usuario(db, t.cobrado_por_id_usuario),
+                    "anulado_por": nombres_usuario.get(t.anulado_por_id_usuario),
+                    "creado_por": nombres_usuario.get(t.creado_por_id_usuario),
+                    "cobrado_por": nombres_usuario.get(t.cobrado_por_id_usuario),
                     "asignaciones": [],
                 })
         trans_by_id = {x["id_transaccion"]: x for x in transacciones}
-        for p, t in _cargar_movimientos(db, [detalle.id_detalle_programa_alumno]):
+        for p, t in movimientos:
             trans_by_id[t.id_transaccion]["asignaciones"].append({
                 "id_pago": p.id_pago,
                 "id_detalle_programa_modulo": p.id_detalle_programa_modulo,

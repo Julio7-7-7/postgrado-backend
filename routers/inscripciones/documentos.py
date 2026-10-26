@@ -11,7 +11,7 @@ from models.alumno import Alumno
 from models.persona import Persona
 from schemas.control_documentacion import ControlDocumentacionCreate, ControlDocumentacionUpdate, ControlDocumentacionResponse, PaginatedControlDocumentacionResponse
 from schemas.auth import UserResponse
-from routers._utils import guardar_documento_base64, eliminar_foto, es_alumno_actual, nombre_usuario
+from routers._utils import guardar_documento_base64, eliminar_foto, es_alumno_actual, nombres_usuarios_batch
 
 router = APIRouter(
     prefix="/control-documentacion",
@@ -168,10 +168,11 @@ def listar_por_alumno(id_detalle: int, db: Session = Depends(get_db), current_us
 
 
 def _serializar_controles(db: Session, controles) -> list[dict]:
+    nombres = nombres_usuarios_batch(db, {c.revisado_por_id_usuario for c in controles if c.revisado_por_id_usuario})
     return [
         {
             **ControlDocumentacionResponse.model_validate(c).model_dump(),
-            "revisado_por": nombre_usuario(db, c.revisado_por_id_usuario),
+            "revisado_por": nombres.get(c.revisado_por_id_usuario),
         }
         for c in controles
     ]

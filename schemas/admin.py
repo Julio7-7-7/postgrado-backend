@@ -1,6 +1,7 @@
 from typing import Literal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 from datetime import datetime, date
+from schemas.enums import validar_edad_minima
 
 
 class PermisoResponse(BaseModel):
@@ -99,6 +100,11 @@ class UserAdminUpdate(BaseModel):
     expedido: str | None = None
     grado: str | None = None
     titulo: str | None = None
+
+    @field_validator("fecha_nacimiento")
+    @classmethod
+    def validar_edad(cls, v):
+        return validar_edad_minima(v) if v else v
 
 
 class UserUpdateRoles(BaseModel):

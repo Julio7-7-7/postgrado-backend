@@ -8,6 +8,7 @@ from dependencies import get_current_user, require_permiso
 from models.programa import Programa
 from models.programa_version import ProgramaVersion
 from models.programa_version_edicion import ProgramaVersionEdicion
+from models.modulo import Modulo
 from schemas.programa_version import (
     ProgramaVersionCreate,
     ProgramaVersionUpdate,
@@ -69,6 +70,15 @@ def _set_ediciones_activas(pv, db):
         ProgramaVersionEdicion.id_programa_version == pv.id_programa_version,
         ProgramaVersionEdicion.es_historico == False
     ).count()
+    # Total real (incluye históricas) — SOLO para mostrarle a la persona
+    # "cuántas ediciones tiene esta versión", nunca para gatear nada de
+    # negocio. ediciones_count (arriba) sigue siendo el que bloquea crear
+    # módulos / valida créditos mínimos, y ESE sí debe seguir ignorando
+    # históricas (son datos migrados, no se les puede exigir una norma
+    # nueva retroactivamente — ver programa_version_edicion.py).
+    pv.ediciones_total = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.id_programa_version == pv.id_programa_version,
+    ).count()
 
 def _cargar_counts_masivo(versiones, db):
     if not versiones:
@@ -82,8 +92,54 @@ def _cargar_counts_masivo(versiones, db):
         ProgramaVersionEdicion.es_historico == False
     ).group_by(ProgramaVersionEdicion.id_programa_version).all()
     count_map = {row[0]: row[1] for row in rows}
+
+    rows_total = db.query(
+        ProgramaVersionEdicion.id_programa_version,
+        func.count(ProgramaVersionEdicion.id_programa_version_edicion).label("cnt")
+    ).filter(
+        ProgramaVersionEdicion.id_programa_version.in_(ids),
+    ).group_by(ProgramaVersionEdicion.id_programa_version).all()
+    total_map = {row[0]: row[1] for row in rows_total}
+
     for pv in versiones:
         pv.ediciones_count = count_map.get(pv.id_programa_version, 0)
+        pv.ediciones_total = total_map.get(pv.id_programa_version, 0)
+
+# Suma de horas/créditos de los módulos ACTIVOS de cada versión — mismo
+# patrón que ediciones_count arriba (query agregada + mapeo en memoria para
+# evitar N+1). Un módulo inactivo es uno dado de baja del plan de estudios
+# mientras la versión todavía se estaba armando (ver modulos.py) y no debe
+# contar en el total. El frontend decide cuándo mostrar este número (recién
+# cuando ediciones_count > 0, ver programa-detalle) — acá siempre se calcula
+# el valor real, sin ocultarlo.
+def _set_horas_creditos(pv, db):
+    fila = db.query(
+        func.coalesce(func.sum(Modulo.horas_academicas + Modulo.horas_practicas), 0),
+        func.coalesce(func.sum(Modulo.creditos), 0),
+    ).filter(
+        Modulo.id_programa_version == pv.id_programa_version,
+        Modulo.estado == "activo",
+    ).first()
+    pv.horas_totales = int(fila[0])
+    pv.creditos_totales = int(fila[1])
+
+def _cargar_horas_creditos_masivo(versiones, db):
+    if not versiones:
+        return
+    ids = [pv.id_programa_version for pv in versiones]
+    rows = db.query(
+        Modulo.id_programa_version,
+        func.sum(Modulo.horas_academicas + Modulo.horas_practicas).label("horas"),
+        func.sum(Modulo.creditos).label("creditos"),
+    ).filter(
+        Modulo.id_programa_version.in_(ids),
+        Modulo.estado == "activo",
+    ).group_by(Modulo.id_programa_version).all()
+    totales_map = {row[0]: (row[1] or 0, row[2] or 0) for row in rows}
+    for pv in versiones:
+        horas, creditos = totales_map.get(pv.id_programa_version, (0, 0))
+        pv.horas_totales = int(horas)
+        pv.creditos_totales = int(creditos)
 
 # Sin require_permiso("versiones.ver") a propósito en la lectura — mismo
 # criterio que programas.py: catálogo no sensible, leído como referencia
@@ -93,6 +149,7 @@ def _cargar_counts_masivo(versiones, db):
 def listar(db: Session = Depends(get_db)):
     versiones = db.query(ProgramaVersion).options(joinedload(ProgramaVersion.programa)).all()
     _cargar_counts_masivo(versiones, db)
+    _cargar_horas_creditos_masivo(versiones, db)
     return versiones
 
 @router.get("/paginadas/", response_model=PaginatedProgramaVersionResponse)
@@ -110,6 +167,7 @@ def listar_paginadas(
     offset = (page - 1) * per_page
     versiones = query.order_by(ProgramaVersion.version.asc()).offset(offset).limit(per_page).all()
     _cargar_counts_masivo(versiones, db)
+    _cargar_horas_creditos_masivo(versiones, db)
     return PaginatedProgramaVersionResponse(
         items=versiones, total=total, page=page, per_page=per_page, pages=pages
     )
@@ -122,6 +180,7 @@ def obtener(id: int, db: Session = Depends(get_db)):
     if not pv:
         raise HTTPException(status_code=404, detail="No encontrado")
     _set_ediciones_activas(pv, db)
+    _set_horas_creditos(pv, db)
     return pv
 
 @router.patch("/{id}", response_model=ProgramaVersionResponse)
@@ -149,4 +208,5 @@ def editar(id: int, data: ProgramaVersionUpdate, db: Session = Depends(get_db), 
     db.commit()
     db.refresh(pv)
     _set_ediciones_activas(pv, db)
+    _set_horas_creditos(pv, db)
     return pv

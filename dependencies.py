@@ -147,18 +147,31 @@ def _obtener_roles_usuario(db: Session, id_usuario: int) -> list[RolInfo]:
     rows = (
         db.query(Rol)
         .join(UsuarioRol, UsuarioRol.id_rol == Rol.id_rol)
-        .filter(UsuarioRol.id_usuario == id_usuario, UsuarioRol.rol_activo == True)
+        .filter(
+            UsuarioRol.id_usuario == id_usuario,
+            UsuarioRol.rol_activo == True,
+            Rol.estado == "activo",
+        )
         .all()
     )
     return [RolInfo(id_rol=r.id_rol, nombre=r.nombre, descripcion=r.descripcion) for r in rows]
 
 
 def _obtener_profile_info(db: Session, usuario: Usuario, nombre_rol: str) -> tuple[int | None, str | None]:
+    # 'alumno' y 'docente' son los únicos nombres de rol fijos/reservados (ver
+    # AGENTS.md: rol base por tipo_persona). Cualquier otro nombre de rol —
+    # incluidos los administrativos con nombre libre creados desde /roles,
+    # p. ej. "Administrativo Legal", "Director" — es administrativo si la
+    # persona tiene ese perfil. Antes esto chequeaba una tupla fija de slugs
+    # canónicos (adm_informatico, adm_legal, ...) y rompía para cualquier rol
+    # administrativo con nombre personalizado, cayendo al fallback de abajo
+    # y devolviendo "alumno"/"docente" por error si la persona también tenía
+    # esos otros perfiles.
     if nombre_rol == 'alumno' and usuario.alumno:
         return usuario.alumno.id_alumno, "alumno"
     if nombre_rol == 'docente' and usuario.docente:
         return usuario.docente.id_docente, "docente"
-    if nombre_rol in ('adm_informatico', 'adm_legal', 'adm_contable', 'adm_director', 'adm_pasante') and usuario.administrativo:
+    if nombre_rol not in ('alumno', 'docente') and usuario.administrativo:
         return usuario.administrativo.id_administrativo, "administrativo"
     if usuario.alumno:
         return usuario.alumno.id_alumno, "alumno"
