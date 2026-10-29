@@ -15,16 +15,21 @@ from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
 from models.historial_inscripcion import HistorialInscripcion
 from models.control_documentacion import ControlDocumentacion
+from models.nota_historial import NotaHistorial
+from models.justificante_recuperatorio import JustificanteRecuperatorio
+from models.docente import Docente
+from schemas.nota_historial import NotaHistorialResponse
 from schemas.nota import (
     NotaCreate, NotaUpdate, NotaResponse,
     NotaDocenteResponse, NotaModuloResponse,
     ModuloTranscriptItem, InscripcionTranscriptItem, EdicionInfoItem, TranscriptResponse,
-    NotasEdicionResponse,
+    NotasEdicionResponse, RecuperatorioCargaRequest, ModuloVencidoIncompleto,
 )
 from schemas.enums import clasificar_nota, redondear_nota, ESTADOS_CON_CALIFICACION
 from schemas.control_documentacion import ControlDocumentacionResponse
 from schemas.auth import UserResponse
-from routers._utils import es_alumno_actual, nombre_usuario
+from routers._utils import es_alumno_actual, nombre_usuario, guardar_documento_base64
+from routers.academicos.detalle_programa_modulo import actualizar_estado_auto
 
 router = APIRouter(
     prefix="/notas",
@@ -68,6 +73,17 @@ def _es_carga_historica(db: Session, id_edicion: int, user: UserResponse) -> boo
         ProgramaVersionEdicion.id_programa_version_edicion == id_edicion
     ).first()
     return bool(pve and pve.es_historico)
+
+
+def _registrar_historial_nota(
+    db: Session, id_nota: int, nota_anterior, nota_nueva, id_usuario: int | None, id_justificante: int | None = None
+) -> NotaHistorial:
+    historial = NotaHistorial(
+        id_nota=id_nota, nota_anterior=nota_anterior, nota_nueva=nota_nueva,
+        id_usuario=id_usuario, id_justificante=id_justificante,
+    )
+    db.add(historial)
+    return historial
 
 
 @router.get("/por-edicion/{id_edicion}", response_model=NotasEdicionResponse)
@@ -238,6 +254,7 @@ def crear_nota(data: NotaCreate, db: Session = Depends(get_db), current_user: Us
     db.add(nuevo)
     db.flush()
     db.refresh(nuevo)
+    _registrar_historial_nota(db, nuevo.id_nota, None, nuevo.nota, current_user.id_usuario)
     db.commit()
     return nuevo
 
@@ -279,12 +296,264 @@ def editar_nota(
     if detalle_nota and es_alumno_actual(current_user, detalle_nota.id_alumno, db):
         raise HTTPException(status_code=403, detail="No podés calificar tu propia inscripción")
 
+    nota_anterior = nota.nota
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(nota, key, value)
+    if data.nota is not None and nota.nota != nota_anterior:
+        _registrar_historial_nota(db, nota.id_nota, nota_anterior, nota.nota, current_user.id_usuario)
     db.flush()
     db.refresh(nota)
     db.commit()
     return nota
+
+
+@router.get("/{id_nota}/historial", response_model=list[NotaHistorialResponse])
+def historial_de_nota(
+    id_nota: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("notas.ver")),
+):
+    nota = db.query(Nota).filter(Nota.id_nota == id_nota).first()
+    if not nota:
+        raise HTTPException(status_code=404, detail="Nota no encontrada")
+
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == nota.id_detalle_programa_alumno
+    ).first()
+    if current_user.profile_type == "alumno" and detalle and not es_alumno_actual(current_user, detalle.id_alumno, db):
+        raise HTTPException(status_code=403, detail="No podés ver el historial de otro alumno")
+
+    registros = db.query(NotaHistorial).filter(
+        NotaHistorial.id_nota == id_nota
+    ).order_by(NotaHistorial.created_at).all()
+
+    return [
+        {
+            "id_historial": h.id_historial,
+            "nota_anterior": h.nota_anterior,
+            "nota_nueva": h.nota_nueva,
+            "usuario": nombre_usuario(db, h.id_usuario),
+            "created_at": h.created_at,
+            "motivo": h.justificante.motivo if h.justificante else None,
+            "comprobante_url": h.justificante.ruta_archivo if h.justificante else None,
+        }
+        for h in registros
+    ]
+
+
+@router.get("/vencidos-incompletos", response_model=list[ModuloVencidoIncompleto])
+def modulos_vencidos_incompletos(
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("notas.recuperatorio")),
+):
+    candidatos = db.query(DetalleProgramaModulo).options(
+        joinedload(DetalleProgramaModulo.modulo),
+        joinedload(DetalleProgramaModulo.programa_version_edicion)
+            .joinedload(ProgramaVersionEdicion.programa_version)
+            .joinedload(ProgramaVersion.programa),
+        joinedload(DetalleProgramaModulo.contrataciones).joinedload(ContratacionDocente.docente).joinedload(Docente.persona),
+    ).filter(
+        DetalleProgramaModulo.estado.in_(["en_curso", "finalizado"])
+    ).all()
+
+    cambios = False
+    for dm in candidatos:
+        if actualizar_estado_auto(dm, db):
+            cambios = True
+    if cambios:
+        db.commit()
+
+    vencidos = [dm for dm in candidatos if dm.estado == "finalizado"]
+    if not vencidos:
+        return []
+
+    dpm_ids = [dm.id_detalle_programa_modulo for dm in vencidos]
+    edicion_ids = list({dm.id_programa_version_edicion for dm in vencidos})
+
+    alumnos_insc = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion.in_(edicion_ids),
+        DetalleProgramaAlumno.estado.in_(ESTADOS_CON_CALIFICACION),
+    ).all() if edicion_ids else []
+    alumno_ids = {d.id_alumno for d in alumnos_insc}
+    alumnos_db = db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all() if alumno_ids else []
+    alumno_map = {a.id_alumno: a for a in alumnos_db}
+
+    dpa_por_edicion: dict[int, list[DetalleProgramaAlumno]] = {}
+    for d in alumnos_insc:
+        dpa_por_edicion.setdefault(d.id_programa_version_edicion, []).append(d)
+
+    notas_db = db.query(Nota).filter(Nota.id_detalle_programa_modulo.in_(dpm_ids)).all()
+    dpa_con_nota_por_modulo: dict[int, set[int]] = {}
+    for n in notas_db:
+        dpa_con_nota_por_modulo.setdefault(n.id_detalle_programa_modulo, set()).add(n.id_detalle_programa_alumno)
+
+    # Alumno migrado hacia esta edición: su nota real puede estar en el DPA de
+    # origen (mismo patrón que transcript_alumno con origen_nota_by_id_modulo).
+    # Si ya tiene nota allá para el mismo módulo, NO está "sin nota" acá.
+    destino_ids = [d.id_detalle_programa_alumno for d in alumnos_insc]
+    historiales = db.query(HistorialInscripcion).filter(
+        HistorialInscripcion.id_detalle_destino.in_(destino_ids)
+    ).all() if destino_ids else []
+    origen_por_destino = {h.id_detalle_destino: h.id_detalle_origen for h in historiales}
+    origen_ids = set(origen_por_destino.values())
+    notas_origen = db.query(Nota).filter(
+        Nota.id_detalle_programa_alumno.in_(origen_ids)
+    ).all() if origen_ids else []
+    origen_dpm_ids = {n.id_detalle_programa_modulo for n in notas_origen}
+    origen_dpms = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo.in_(origen_dpm_ids)
+    ).all() if origen_dpm_ids else []
+    id_modulo_por_origen_dpm = {dpm.id_detalle_programa_modulo: dpm.id_modulo for dpm in origen_dpms}
+    origen_con_nota_de_modulo: set[tuple[int, int]] = set()
+    for n in notas_origen:
+        id_modulo = id_modulo_por_origen_dpm.get(n.id_detalle_programa_modulo)
+        if id_modulo is not None:
+            origen_con_nota_de_modulo.add((n.id_detalle_programa_alumno, id_modulo))
+
+    from routers.pagos.helpers import estado_pagos_por_dpa
+    pagos_por_edicion: dict[int, dict] = {}
+
+    resultado = []
+    for dm in vencidos:
+        dpa_edicion = dpa_por_edicion.get(dm.id_programa_version_edicion, [])
+        con_nota = dpa_con_nota_por_modulo.get(dm.id_detalle_programa_modulo, set())
+
+        pendientes = []
+        for d in dpa_edicion:
+            if d.id_detalle_programa_alumno in con_nota:
+                continue
+            # Incorporación/reincorporación tardía: este módulo quedó antes de
+            # donde arrancó el alumno, no le corresponde nota acá.
+            if dm.orden < d.modulo_inicio:
+                continue
+            # Migración: ya tiene nota de este módulo en su edición de origen.
+            origen_id = origen_por_destino.get(d.id_detalle_programa_alumno)
+            if origen_id and (origen_id, dm.id_modulo) in origen_con_nota_de_modulo:
+                continue
+            pendientes.append(d)
+        if not pendientes:
+            continue
+
+        if dm.id_programa_version_edicion not in pagos_por_edicion:
+            pagos_por_edicion[dm.id_programa_version_edicion] = estado_pagos_por_dpa(
+                db, dm.id_programa_version_edicion, dpa_edicion
+            )
+        pagos_edicion = pagos_por_edicion[dm.id_programa_version_edicion]
+
+        pve = dm.programa_version_edicion
+        pv = pve.programa_version if pve else None
+        prog = pv.programa if pv else None
+        contratacion = next((c for c in dm.contrataciones if c.estado != "truncado"), None)
+        docente = contratacion.docente if contratacion else None
+
+        resultado.append({
+            "id_detalle_programa_modulo": dm.id_detalle_programa_modulo,
+            "modulo_nombre": dm.modulo.nombre_modulo if dm.modulo else f"Módulo #{dm.id_modulo}",
+            "modulo_sigla": dm.modulo.sigla if dm.modulo else "",
+            "edicion_numero": pve.edicion if pve else 0,
+            "edicion_anio": pve.anio if pve else 0,
+            "edicion_semestre": pve.semestre if pve else 0,
+            "programa_nombre": prog.nombre_programa if prog else "N/A",
+            "docente_nombre": f"{docente.nombre} {docente.apellido}" if docente else None,
+            "fecha_fin": dm.fecha_fin,
+            "alumnos_pendientes": [
+                {
+                    "id_detalle_programa_alumno": d.id_detalle_programa_alumno,
+                    "alumno": {
+                        "id_alumno": alumno_map[d.id_alumno].id_alumno,
+                        "nombre": alumno_map[d.id_alumno].nombre,
+                        "apellido": alumno_map[d.id_alumno].apellido,
+                        "ci": alumno_map[d.id_alumno].ci,
+                    } if d.id_alumno in alumno_map else None,
+                    "pagado": pagos_edicion.get(d.id_detalle_programa_alumno, {}).get(
+                        "pagos_modulos", {}
+                    ).get(dm.id_detalle_programa_modulo, False),
+                }
+                for d in pendientes
+            ],
+        })
+    return resultado
+
+
+@router.post("/recuperatorio", response_model=list[NotaResponse], status_code=201)
+def cargar_recuperatorio(
+    data: RecuperatorioCargaRequest,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("notas.recuperatorio")),
+):
+    dm = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == data.id_detalle_programa_modulo
+    ).first()
+    if not dm:
+        raise HTTPException(status_code=404, detail="Módulo no encontrado")
+
+    actualizar_estado_auto(dm, db)
+    if dm.estado != "finalizado":
+        raise HTTPException(
+            status_code=400,
+            detail="Solo se pueden cargar notas de recuperatorio en un módulo vencido (finalizado)",
+        )
+
+    ruta_comprobante = guardar_documento_base64(data.comprobante, media_subdir="recuperatorios")
+
+    justificante = JustificanteRecuperatorio(
+        id_detalle_programa_modulo=dm.id_detalle_programa_modulo,
+        motivo=data.motivo,
+        ruta_archivo=ruta_comprobante,
+        id_usuario=current_user.id_usuario,
+    )
+    db.add(justificante)
+    db.flush()
+
+    resultado = []
+    for item in data.notas:
+        detalle = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == item.id_detalle_programa_alumno
+        ).first()
+        if not detalle:
+            raise HTTPException(status_code=404, detail=f"Inscripción {item.id_detalle_programa_alumno} no encontrada")
+        if detalle.estado not in ESTADOS_CON_CALIFICACION:
+            raise HTTPException(
+                status_code=400,
+                detail=f"La inscripción {item.id_detalle_programa_alumno} no admite calificación (estado '{detalle.estado}')",
+            )
+        if detalle.id_programa_version_edicion != dm.id_programa_version_edicion:
+            raise HTTPException(status_code=400, detail="El módulo no pertenece a la edición de esta inscripción")
+
+        existente = db.query(Nota).filter(
+            Nota.id_detalle_programa_alumno == item.id_detalle_programa_alumno,
+            Nota.id_detalle_programa_modulo == dm.id_detalle_programa_modulo,
+        ).first()
+
+        if existente:
+            nota_anterior = existente.nota
+            existente.nota = item.nota
+            existente.fecha = item.fecha
+            if existente.nota != nota_anterior:
+                _registrar_historial_nota(
+                    db, existente.id_nota, nota_anterior, existente.nota,
+                    current_user.id_usuario, justificante.id_justificante,
+                )
+            resultado.append(existente)
+        else:
+            nuevo = Nota(
+                id_detalle_programa_alumno=item.id_detalle_programa_alumno,
+                id_detalle_programa_modulo=dm.id_detalle_programa_modulo,
+                nota=item.nota,
+                fecha=item.fecha,
+            )
+            db.add(nuevo)
+            db.flush()
+            _registrar_historial_nota(
+                db, nuevo.id_nota, None, nuevo.nota,
+                current_user.id_usuario, justificante.id_justificante,
+            )
+            resultado.append(nuevo)
+
+    db.commit()
+    for r in resultado:
+        db.refresh(r)
+    return resultado
 
 
 @router.get("/por-docente/{id_docente}", response_model=list[NotaDocenteResponse])
@@ -710,6 +979,7 @@ def transcript_alumno(
 
             modulos_items.append(ModuloTranscriptItem(
                 id_detalle_programa_modulo=dpm.id_detalle_programa_modulo,
+                id_nota=nota_obj.id_nota if nota_obj else None,
                 modulo_nombre=mod.nombre_modulo if mod else f"Módulo #{dpm.id_modulo}",
                 modulo_orden=dpm.orden,
                 nota=nota_val,

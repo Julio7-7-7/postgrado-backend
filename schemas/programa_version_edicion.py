@@ -131,6 +131,7 @@ class ProgramaVersionEdicionResponse(ProgramaVersionEdicionBase):
     modalidad: ModalidadEnum
     id_escala_calificacion: int | None = None
     id_disposicion_horas: int | None = None
+    id_plazo_calificacion: int | None = None
     created_at: datetime
     updated_at: datetime
 

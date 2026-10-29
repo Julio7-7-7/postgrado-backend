@@ -17,6 +17,19 @@ class NotaUpdate(BaseModel):
     fecha: date | None = None
 
 
+class RecuperatorioNotaItem(BaseModel):
+    id_detalle_programa_alumno: int
+    nota: Decimal = Field(ge=0, le=100)
+    fecha: date
+
+
+class RecuperatorioCargaRequest(BaseModel):
+    id_detalle_programa_modulo: int
+    motivo: str = Field(min_length=1)
+    comprobante: str
+    notas: list[RecuperatorioNotaItem] = Field(min_length=1)
+
+
 class NotaResponse(BaseModel):
     id_nota: int
     id_detalle_programa_alumno: int
@@ -51,6 +64,25 @@ class AlumnoInfo(BaseModel):
     nombre: str
     apellido: str
     ci: str | None
+
+
+class AlumnoPendienteItem(BaseModel):
+    id_detalle_programa_alumno: int
+    alumno: AlumnoInfo | None = None
+    pagado: bool = False
+
+
+class ModuloVencidoIncompleto(BaseModel):
+    id_detalle_programa_modulo: int
+    modulo_nombre: str
+    modulo_sigla: str
+    edicion_numero: int
+    edicion_anio: int
+    edicion_semestre: int
+    programa_nombre: str
+    docente_nombre: str | None = None
+    fecha_fin: date | None = None
+    alumnos_pendientes: list[AlumnoPendienteItem]
 
 
 class NotaEdicionResponse(BaseModel):
@@ -157,6 +189,7 @@ class NotaModuloResponse(BaseModel):
 
 class ModuloTranscriptItem(BaseModel):
     id_detalle_programa_modulo: int
+    id_nota: int | None = None
     modulo_nombre: str
     modulo_orden: int
     nota: float | None
