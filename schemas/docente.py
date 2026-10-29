@@ -98,6 +98,7 @@ class DocenteUpdate(BaseModel):
 
 class DocenteResponse(DocenteBase):
     id_docente: int
+    id_persona: int
     id_usuario: int | None = None
     tiene_modulos_activos: bool = False
     created_at: datetime

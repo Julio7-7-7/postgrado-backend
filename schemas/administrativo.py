@@ -81,6 +81,7 @@ class AdministrativoUpdate(BaseModel):
 
 class AdministrativoResponse(AdministrativoBase):
     id_administrativo: int
+    id_persona: int
     id_usuario: int | None = None
     created_at: datetime
     updated_at: datetime
