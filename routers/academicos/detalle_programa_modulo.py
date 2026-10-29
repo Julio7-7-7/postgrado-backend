@@ -120,7 +120,13 @@ def actualizar_estado_auto(detalle: DetalleProgramaModulo, db: Session) -> bool:
         return True
 
     if detalle.estado == "en_curso" and detalle.fecha_fin:
-        fecha_limite_notas = sumar_dias_habiles(detalle.fecha_fin, 5)
+        # El plazo queda anclado en la edición al crearla (nunca se
+        # recalcula si la norma cambia después, ver models/plazo_calificacion.py).
+        # Fallback a 5 días hábiles para ediciones sin plazo anclado
+        # (históricas, o tipo de programa sin configurar).
+        plazo = detalle.programa_version_edicion.plazo_calificacion
+        dias_plazo = plazo.dias_habiles_plazo if plazo else 5
+        fecha_limite_notas = sumar_dias_habiles(detalle.fecha_fin, dias_plazo)
         if hoy > fecha_limite_notas:
             detalle.estado = "finalizado"
             historial = HistorialModulo(

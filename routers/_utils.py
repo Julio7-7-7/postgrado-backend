@@ -148,6 +148,8 @@ def eliminar_foto(ruta: str | None):
 
 
 def es_dia_habil(fecha: date) -> bool:
+    """Lunes a viernes. NO contempla feriados (nacionales ni de calendario
+    universitario) — es un conteo de días de semana puro."""
     return fecha.weekday() < 5
 
 
@@ -159,10 +161,6 @@ def sumar_dias_habiles(fecha: date, dias: int) -> date:
         if es_dia_habil(resultado):
             agregados += 1
     return resultado
-
-
-def esta_en_plazo_notas(fecha_fin: date, ventana: int = 5) -> bool:
-    return date.today() <= sumar_dias_habiles(fecha_fin, ventana)
 
 
 from models.detalle_programa_modulo import DetalleProgramaModulo
