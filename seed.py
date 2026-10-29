@@ -29,9 +29,9 @@ def get_or_create(model, defaults=None, **kwargs):
 # nuevo duplicaría el rol con el nombre canónico (bug detectado 2026-09-25).
 _ALIASES_ROL = {
     "adm_informatico": ["adm_informatico", "Administrativo Informático"],
-    "adm_academico": ["adm_academico", "Adm Académico"],
-    "adm_legal": ["adm_legal", "Adm Legal"],
-    "adm_contable": ["adm_contable", "Adm Contable"],
+    "adm_academico": ["adm_academico", "Administrativo Académico"],
+    "adm_legal": ["adm_legal", "Administrativo Legal"],
+    "adm_contable": ["adm_contable", "Administrativo Contable"],
     "adm_director": ["adm_director", "Director"],
     "adm_pasante": ["adm_pasante"],
     "docente": ["docente"],
@@ -83,6 +83,7 @@ def seed():
         "tipos_programa.ver", "tipos_programa.crear", "tipos_programa.editar",
         "disposicion_horas.ver", "disposicion_horas.crear",
         "escala_calificacion.ver", "escala_calificacion.crear",
+        "plazo_calificacion.ver", "plazo_calificacion.crear",
         "modalidades_academicas.ver", "modalidades_academicas.crear", "modalidades_academicas.editar",
         "carreras.ver", "carreras.crear", "carreras.editar",
         "requisitos.ver", "requisitos.crear", "requisitos.editar", "requisitos.eliminar",
@@ -90,7 +91,7 @@ def seed():
         "tipos_solicitud.ver", "tipos_solicitud.crear", "tipos_solicitud.editar",
 
         "historial.ver",
-        "notas.subir", "notas.ver", "notas.aprobar",
+        "notas.subir", "notas.ver", "notas.aprobar", "notas.recuperatorio",
         "informes_notas.gestionar", "certificados.gestionar",
 
         "reportes.ver", "reportes.generar",
@@ -134,6 +135,7 @@ def seed():
             "horarios.ver", "horarios.crear", "horarios.editar",
             "disposicion_horas.ver", "disposicion_horas.crear",
             "escala_calificacion.ver", "escala_calificacion.crear",
+            "plazo_calificacion.ver", "plazo_calificacion.crear",
             "alumnos.ver", "alumnos.crear", "alumnos.editar",
             "carreras.ver", "carreras.crear", "carreras.editar",
             # El flujo de Inscripción/Incorporación lee Modalidad Académica y
@@ -205,7 +207,7 @@ def seed():
             "solicitudes.aprobar",
             "pagos.ver",
             "documentos.revisar", "documentos.aprobar",
-            "notas.ver", "notas.aprobar",
+            "notas.ver", "notas.aprobar", "notas.recuperatorio",
             "informes_notas.gestionar", "certificados.gestionar",
             "reportes.ver", "reportes.generar",
             "historial.ver",
@@ -214,6 +216,7 @@ def seed():
             "tipos_programa.ver",
             "disposicion_horas.ver",
             "escala_calificacion.ver",
+            "plazo_calificacion.ver",
             "requisitos.ver",
         ],
 
@@ -680,6 +683,8 @@ def _descripcion_permiso(codigo: str) -> str:
         "disposicion_horas.crear": "Crear disposición de horas por tipo de programa (activa la nueva, desactiva la anterior)",
         "escala_calificacion.ver": "Ver escala de calificación por tipo de programa",
         "escala_calificacion.crear": "Crear/activar escala de calificación por tipo de programa",
+        "plazo_calificacion.ver": "Ver plazo de calificación por tipo de programa",
+        "plazo_calificacion.crear": "Crear/activar plazo de calificación por tipo de programa (activa el nuevo, desactiva el anterior)",
         "modalidades_academicas.ver": "Ver modalidades académicas",
         "modalidades_academicas.editar": "Editar modalidades académicas",
         "carreras.ver": "Ver carreras",
@@ -694,6 +699,7 @@ def _descripcion_permiso(codigo: str) -> str:
         "notas.subir": "Subir notas de módulos",
         "notas.ver": "Ver notas",
         "notas.aprobar": "Aprobar informe final de notas",
+        "notas.recuperatorio": "Subir/editar notas de módulos vencidos (recuperatorio con comprobante)",
         "contrataciones.eliminar": "Eliminar (truncar) contrataciones",
         "tipos_solicitud.ver": "Ver tipos de solicitud",
         "tipos_solicitud.crear": "Crear tipos de solicitud",
