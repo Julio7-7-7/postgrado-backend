@@ -3,6 +3,7 @@ from models.programa import Programa
 from models.programa_version import ProgramaVersion
 from models.modulo import Modulo
 from models.disposicion_horas import DisposicionHoras
+from models.plazo_calificacion import PlazoCalificacion
 from models.escala_calificacion import EscalaCalificacion, EscalaCalificacionTramo
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
