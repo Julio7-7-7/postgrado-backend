@@ -77,6 +77,7 @@ def _docs_beca_pendientes(db: Session, detalle: DetalleProgramaAlumno) -> list[d
     controles = db.query(ControlDocumentacion).filter(
         ControlDocumentacion.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno,
         ControlDocumentacion.id_requisito.in_(id_requisitos),
+        ControlDocumentacion.origen == "beca",
     ).all()
 
     pendientes = [c for c in controles if c.estado != "aceptado"]
@@ -105,6 +106,18 @@ def _docs_beca_pendientes(db: Session, detalle: DetalleProgramaAlumno) -> list[d
             "estado": "pendiente",
         })
     return resultado
+
+
+def _bloqueo_confirmacion(detalle: DetalleProgramaAlumno) -> str | None:
+    """None si se puede cobrar. Si no, el mensaje de bloqueo.
+
+    Reemplaza el chequeo viejo (solo miraba documentos de beca) por uno que
+    exige la confirmación explícita del Director en ambos ámbitos (SCRUM-8)."""
+    if not detalle.inscripcion_confirmada:
+        return "No se puede emitir la orden: la inscripción todavía no fue confirmada por el Director."
+    if detalle.id_tipo_descuento and not detalle.beca_confirmada:
+        return "No se puede emitir la orden: la beca todavía no fue confirmada por el Director."
+    return None
 
 
 @router.post("/preview", status_code=200)
@@ -144,16 +157,9 @@ def emitir_orden(data: OrdenPagoEmitir, db: Session = Depends(get_db), current_u
     if not es_propia and not any(p.codigo == "pagos.registrar" for p in current_user.permisos):
         raise HTTPException(status_code=403, detail="No tenés permiso para emitir órdenes de pago")
 
-    docs_beca = _docs_beca_pendientes(db, detalle)
-    if docs_beca:
-        nombres = ", ".join(d["nombre"] for d in docs_beca)
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "No se pueden emitir pagos mientras no se aprueben los documentos de la beca: "
-                f"{nombres}."
-            ),
-        )
+    bloqueo = _bloqueo_confirmacion(detalle)
+    if bloqueo:
+        raise HTTPException(status_code=400, detail=bloqueo)
 
     dpm_list = db.query(DetalleProgramaModulo).filter(
         DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
@@ -271,8 +277,10 @@ def puede_emitir(
     if not es_alumno_actual(current_user, detalle.id_alumno, db):
         raise HTTPException(status_code=403, detail="No tenés acceso a esta inscripción")
     pendientes = _docs_beca_pendientes(db, detalle)
+    bloqueo = _bloqueo_confirmacion(detalle)
     return {
-        "puede_emitir": len(pendientes) == 0,
+        "puede_emitir": bloqueo is None and len(pendientes) == 0,
+        "motivo_bloqueo": bloqueo,
         "documentos_beca_pendientes": pendientes,
     }
 

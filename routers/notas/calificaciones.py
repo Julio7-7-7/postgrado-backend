@@ -494,18 +494,9 @@ def cargar_recuperatorio(
             detail="Solo se pueden cargar notas de recuperatorio en un módulo vencido (finalizado)",
         )
 
-    ruta_comprobante = guardar_documento_base64(data.comprobante, media_subdir="recuperatorios")
-
-    justificante = JustificanteRecuperatorio(
-        id_detalle_programa_modulo=dm.id_detalle_programa_modulo,
-        motivo=data.motivo,
-        ruta_archivo=ruta_comprobante,
-        id_usuario=current_user.id_usuario,
-    )
-    db.add(justificante)
-    db.flush()
-
-    resultado = []
+    # Validar todo el payload ANTES de persistir archivo/justificante — evita
+    # archivos y justificantes huérfanos cuando algún ítem de la carga falla.
+    validados: list[tuple[object, object]] = []
     for item in data.notas:
         detalle = db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_detalle_programa_alumno == item.id_detalle_programa_alumno
@@ -519,11 +510,37 @@ def cargar_recuperatorio(
             )
         if detalle.id_programa_version_edicion != dm.id_programa_version_edicion:
             raise HTTPException(status_code=400, detail="El módulo no pertenece a la edición de esta inscripción")
+        validados.append((item, detalle))
 
-        existente = db.query(Nota).filter(
-            Nota.id_detalle_programa_alumno == item.id_detalle_programa_alumno,
+    existentes_por_alumno = {
+        n.id_detalle_programa_alumno: n
+        for n in db.query(Nota).filter(
             Nota.id_detalle_programa_modulo == dm.id_detalle_programa_modulo,
-        ).first()
+            Nota.id_detalle_programa_alumno.in_([item.id_detalle_programa_alumno for item, _ in validados]),
+        ).all()
+    }
+    hay_cambio = any(
+        existentes_por_alumno.get(item.id_detalle_programa_alumno) is None
+        or existentes_por_alumno[item.id_detalle_programa_alumno].nota != item.nota
+        for item, _ in validados
+    )
+    if not hay_cambio:
+        raise HTTPException(status_code=400, detail="Ninguna nota cambió respecto al valor actual")
+
+    ruta_comprobante = guardar_documento_base64(data.comprobante, media_subdir="recuperatorios")
+
+    justificante = JustificanteRecuperatorio(
+        id_detalle_programa_modulo=dm.id_detalle_programa_modulo,
+        motivo=data.motivo,
+        ruta_archivo=ruta_comprobante,
+        id_usuario=current_user.id_usuario,
+    )
+    db.add(justificante)
+    db.flush()
+
+    resultado = []
+    for item, detalle in validados:
+        existente = existentes_por_alumno.get(item.id_detalle_programa_alumno)
 
         if existente:
             nota_anterior = existente.nota
