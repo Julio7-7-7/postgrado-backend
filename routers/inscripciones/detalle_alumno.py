@@ -20,17 +20,19 @@ from models.usuario import Usuario
 from models.transaccion_pago import TransaccionPago
 from models.modalidad_requisito import ModalidadRequisito
 from models.historial_inscripcion import HistorialInscripcion
+from models.respaldo_retiro import RespaldoRetiro
 from models.usuario_rol import UsuarioRol
 from models.rol import Rol
 from passlib.context import CryptContext
 from schemas.detalle_programa_alumno import (
     DetalleProgramaAlumnoCreate, DetalleProgramaAlumnoUpdate, DetalleProgramaAlumnoResponse,
     DetalleProgramaAlumnoHistoricoCreate, InscripcionEdicionItem, PaginatedInscripcionesResponse, AlumnoBasico,
-    FormularioDescuentoUpdate,
+    FormularioDescuentoUpdate, RetirarRequest, RetiroAdministrativoRequest,
 )
+from schemas.confirmacion_dpa import RechazarBecaRequest
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
-from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad
+from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -136,6 +138,7 @@ def generar_control_documentacion(id_detalle: int, id_modalidad_academica: int, 
         e[0] for e in db.query(ControlDocumentacion.id_requisito).filter(
             ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
             ControlDocumentacion.id_requisito.in_([r.id_requisito for r in requisitos]),
+            ControlDocumentacion.origen == "inscripcion",
         ).all()
     }
     for requisito in requisitos:
@@ -145,7 +148,7 @@ def generar_control_documentacion(id_detalle: int, id_modalidad_academica: int, 
             id_detalle_programa_alumno=id_detalle,
             id_requisito=requisito.id_requisito,
             estado="pendiente",
-            obligatorio=True
+            origen="inscripcion",
         )
         db.add(control)
     db.flush()
@@ -170,20 +173,23 @@ def generar_control_descuento(id_detalle: int, id_modalidad_academica: int, id_t
         existente = db.query(ControlDocumentacion).filter(
             ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
             ControlDocumentacion.id_requisito == requisito.id_requisito,
+            ControlDocumentacion.origen == "beca",
         ).first()
-        if existente:
-            existente.obligatorio = True
-        else:
+        if not existente:
             control = ControlDocumentacion(
                 id_detalle_programa_alumno=id_detalle,
                 id_requisito=requisito.id_requisito,
                 estado="pendiente",
-                obligatorio=True,
+                origen="beca",
             )
             db.add(control)
 
 
 def limpiar_control_descuento(id_detalle: int, id_tipo_descuento: int, db: Session):
+    """Se corrigió la beca del alumno: los control_documentacion de origen='beca'
+    quedan huérfanos (ya no hay beca a la que pertenezcan). Como todo requisito
+    configurado es obligatorio por definición, no hay estado intermedio "ya no
+    obligatorio" — la fila se elimina."""
     tipo_desc = db.query(TipoDescuento).options(
         joinedload(TipoDescuento.requisitos)
     ).filter(
@@ -194,30 +200,31 @@ def limpiar_control_descuento(id_detalle: int, id_tipo_descuento: int, db: Sessi
     requisito_ids = [r.id_requisito for r in tipo_desc.requisitos]
     if not requisito_ids:
         return
-    controles = db.query(ControlDocumentacion).filter(
+    db.query(ControlDocumentacion).filter(
         ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
         ControlDocumentacion.id_requisito.in_(requisito_ids),
-    ).all()
-    for ctrl in controles:
-        ctrl.obligatorio = False
+        ControlDocumentacion.origen == "beca",
+    ).delete(synchronize_session=False)
 
 
 def _reconciliar_requisitos(id_detalle: int, id_modalidad_academica: int, id_tipo_descuento: int | None, db: Session):
-    """Recalcula el flag `obligatorio` de los controles existentes según lo que
-    exige la modalidad académica actual (∪ requisitos extra de la beca)."""
+    """Elimina los controles cuyo requisito ya no aplica, por separado según su
+    origen: inscripción contra lo que exige la modalidad académica, beca contra
+    lo que exige el tipo de descuento (sin unirlos — cada origen es una fila
+    independiente desde SCRUM-8). Todo requisito configurado es obligatorio por
+    definición, así que no hay "ya no obligatorio" — si dejó de aplicar, se borra."""
     vinculos = db.query(ModalidadRequisito).filter(
         ModalidadRequisito.id_modalidad_academica == id_modalidad_academica,
     ).all()
     requisito_ids = [v.id_requisito for v in vinculos]
-    if not requisito_ids:
-        return
-    requisitos = db.query(Requisito).filter(
+    requisitos_inscripcion = db.query(Requisito).filter(
         Requisito.id_requisito.in_(requisito_ids),
         Requisito.estado == "activo",
         Requisito.nombre != "Carta de Solicitud de Incorporación",
-    ).all()
-    necesarios = {r.id_requisito for r in requisitos}
+    ).all() if requisito_ids else []
+    necesarios_inscripcion = {r.id_requisito for r in requisitos_inscripcion}
 
+    necesarios_beca = set()
     if id_tipo_descuento:
         tipo_desc = db.query(TipoDescuento).options(
             joinedload(TipoDescuento.requisitos)
@@ -225,13 +232,15 @@ def _reconciliar_requisitos(id_detalle: int, id_modalidad_academica: int, id_tip
             TipoDescuento.id_tipo_descuento == id_tipo_descuento
         ).first()
         if tipo_desc:
-            necesarios |= {r.id_requisito for r in tipo_desc.requisitos}
+            necesarios_beca = {r.id_requisito for r in tipo_desc.requisitos}
 
     controles = db.query(ControlDocumentacion).filter(
         ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
     ).all()
     for ctrl in controles:
-        ctrl.obligatorio = ctrl.id_requisito in necesarios
+        necesarios = necesarios_beca if ctrl.origen == "beca" else necesarios_inscripcion
+        if ctrl.id_requisito not in necesarios:
+            db.delete(ctrl)
     db.flush()
 
 
@@ -949,7 +958,7 @@ def guardar_formulario_descuento(
     id: int,
     data: FormularioDescuentoUpdate,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("documentos.aprobar")),
+    current_user: UserResponse = Depends(require_permiso("documentos.aprobar_beca")),
 ):
     """Guarda el N° de Formulario de Descuento desde el control de documentación.
 
@@ -975,18 +984,21 @@ def guardar_formulario_descuento(
     ).first()
 
 
-def _registrar_retiro(db: Session, id_dpa: int) -> None:
-    db.add(HistorialInscripcion(
+def _registrar_retiro(db: Session, id_dpa: int, motivo: str | None = None, id_usuario: int | None = None) -> HistorialInscripcion:
+    historial = HistorialInscripcion(
         id_detalle_origen=id_dpa,
         id_detalle_destino=id_dpa,
         id_solicitud=None,
         tipo_movimiento="retiro",
-        motivo=None,
-    ))
+        motivo=motivo,
+        id_usuario=id_usuario,
+    )
+    db.add(historial)
+    return historial
 
 
 @router.patch("/{id}/retirar", response_model=DetalleProgramaAlumnoResponse)
-def retirar(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
+def retirar(id: int, data: RetirarRequest, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     if current_user.profile_type != "alumno" or not current_user.id_profile:
         raise HTTPException(status_code=400, detail="El usuario actual no es un alumno")
     detalle = db.query(DetalleProgramaAlumno).filter(
@@ -997,12 +1009,170 @@ def retirar(id: int, db: Session = Depends(get_db), current_user: UserResponse =
         raise HTTPException(status_code=404, detail="Inscripción no encontrada")
     _validar_transicion_estado(detalle.estado, "retirado")
     detalle.estado = "retirado"
-    _registrar_retiro(db, id)
+    _registrar_retiro(db, id, data.motivo, current_user.id_usuario)
     db.commit()
     return _cargar_con_relations(
         db.query(DetalleProgramaAlumno).filter(
             DetalleProgramaAlumno.id_detalle_programa_alumno == id
         )
+    ).first()
+
+
+@router.patch("/{id}/retirar-administrativo", response_model=DetalleProgramaAlumnoResponse)
+def retirar_administrativo(
+    id: int,
+    data: RetiroAdministrativoRequest,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("alumnos.retirar_administrativo")),
+):
+    """Retiro administrativo (adm_director): a diferencia del autoservicio, valida su
+    propio set de estados (no TRANSICIONES_ESTADO — ese dict no permite finalizado->retirado),
+    anula la beca y rechaza la documentación pendiente/entregada en la misma transacción.
+    No hay redistribución de cupo/deuda: eso es SCRUM-10, fuera de alcance acá."""
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    if detalle.estado not in ("postulante", "inscrito", "incorporado", "finalizado"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"No se puede retirar administrativamente una inscripción en estado "
+                   f"'{detalle.estado}'. Solo aplica a postulante, inscrito, incorporado o finalizado."
+        )
+
+    ruta_respaldo = guardar_documento_base64(data.respaldo, media_subdir="retiros") if data.respaldo else None
+
+    detalle.estado = "retirado"
+    detalle.id_tipo_descuento = None
+    detalle.descuento_aplicado = 0.0
+    detalle.inscripcion_confirmada = False
+    detalle.beca_confirmada = False
+
+    db.query(ControlDocumentacion).filter(
+        ControlDocumentacion.id_detalle_programa_alumno == id,
+        ControlDocumentacion.estado.in_(["pendiente", "entregado"]),
+    ).update({"estado": "rechazado"}, synchronize_session=False)
+
+    historial = _registrar_retiro(db, id, data.motivo, current_user.id_usuario)
+    db.flush()
+    if ruta_respaldo:
+        db.add(RespaldoRetiro(id_historial=historial.id_historial, ruta_archivo=ruta_respaldo))
+
+    db.commit()
+    db.refresh(detalle)
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == id
+        )
+    ).first()
+
+
+TIPO_MOVIMIENTO_POR_AMBITO = {"inscripcion": "res_inscripcion", "beca": "res_beca"}
+
+
+@router.post("/{id}/confirmar/{ambito}", response_model=DetalleProgramaAlumnoResponse)
+def confirmar(
+    id: int,
+    ambito: str,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("alumnos.confirmar_inscripcion_beca")),
+):
+    """Confirmación explícita del Director (SCRUM-8): reemplaza el auto-pase
+    postulante->inscrito que existía antes. Cada ámbito (inscripción/beca) se
+    confirma por separado, mirando solo los control_documentacion de ese origen."""
+    if ambito not in ("inscripcion", "beca"):
+        raise HTTPException(status_code=400, detail="Ámbito inválido")
+
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+
+    if ambito == "beca":
+        if not detalle.id_tipo_descuento:
+            raise HTTPException(status_code=400, detail="Este alumno no tiene beca asignada")
+        pendientes = db.query(ControlDocumentacion).filter(
+            ControlDocumentacion.id_detalle_programa_alumno == id,
+            ControlDocumentacion.origen == "beca",
+            ControlDocumentacion.estado != "aceptado",
+        ).count()
+        if pendientes:
+            raise HTTPException(status_code=400, detail="Hay documentos de la beca sin aprobar")
+        detalle.beca_confirmada = True
+    else:
+        if detalle.estado != "postulante":
+            raise HTTPException(status_code=400, detail="Solo se puede proceder con la inscripción de un postulante")
+        pendientes = db.query(ControlDocumentacion).filter(
+            ControlDocumentacion.id_detalle_programa_alumno == id,
+            ControlDocumentacion.origen == "inscripcion",
+            ControlDocumentacion.estado != "aceptado",
+        ).count()
+        if pendientes:
+            raise HTTPException(status_code=400, detail="Hay documentos de la inscripción sin aprobar")
+        if detalle.id_tipo_descuento and not detalle.beca_confirmada:
+            raise HTTPException(status_code=400, detail="La beca todavía no fue resuelta (aceptada o rechazada)")
+        detalle.estado = "inscrito"
+        detalle.inscripcion_confirmada = True
+
+    db.add(HistorialInscripcion(
+        id_detalle_origen=id, id_detalle_destino=id, id_solicitud=None,
+        tipo_movimiento=TIPO_MOVIMIENTO_POR_AMBITO[ambito],
+        cambios={"accion": "aprobar", "ambito": ambito},
+        id_usuario=current_user.id_usuario,
+    ))
+    db.commit()
+    db.refresh(detalle)
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(DetalleProgramaAlumno.id_detalle_programa_alumno == id)
+    ).first()
+
+
+@router.patch("/{id}/rechazar-beca", response_model=DetalleProgramaAlumnoResponse)
+def rechazar_beca(
+    id: int,
+    data: RechazarBecaRequest,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("alumnos.confirmar_inscripcion_beca")),
+):
+    """Rechazo definitivo solo de la beca (SCRUM-8/SCRUM-17): el alumno sigue
+    activo, solo pierde el descuento. Distinto de retirar-administrativo, que
+    rechaza la inscripción completa y arrastra la beca con ella."""
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    if not detalle.id_tipo_descuento:
+        raise HTTPException(status_code=400, detail="Este alumno no tiene beca asignada")
+    if detalle.estado not in ("postulante", "observado"):
+        raise HTTPException(
+            status_code=400,
+            detail="La beca solo se puede rechazar antes de confirmar la inscripción. "
+            "Para un alumno ya inscrito, usá Corregir inscripción.",
+        )
+
+    detalle.id_tipo_descuento = None
+    detalle.descuento_aplicado = 0.0
+    detalle.beca_confirmada = False
+
+    db.query(ControlDocumentacion).filter(
+        ControlDocumentacion.id_detalle_programa_alumno == id,
+        ControlDocumentacion.origen == "beca",
+        ControlDocumentacion.estado.in_(["pendiente", "entregado"]),
+    ).update({"estado": "rechazado"}, synchronize_session=False)
+
+    db.add(HistorialInscripcion(
+        id_detalle_origen=id, id_detalle_destino=id, id_solicitud=None,
+        tipo_movimiento="res_beca", motivo=data.motivo,
+        cambios={"accion": "rechazar", "ambito": "beca"},
+        id_usuario=current_user.id_usuario,
+    ))
+    db.commit()
+    db.refresh(detalle)
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(DetalleProgramaAlumno.id_detalle_programa_alumno == id)
     ).first()
 
 
@@ -1053,6 +1223,12 @@ def historial_movimientos(
     ).all() if usuario_ids else []
     usuario_map = {u.id_usuario: u.email for u in usuarios}
 
+    retiro_ids = [m.id_historial for m in movimientos if m.tipo_movimiento == "retiro"]
+    respaldos = db.query(RespaldoRetiro).filter(
+        RespaldoRetiro.id_historial.in_(retiro_ids)
+    ).all() if retiro_ids else []
+    respaldo_map = {r.id_historial: r.ruta_archivo for r in respaldos}
+
     historial_data = []
     for h in movimientos:
         historial_data.append({
@@ -1064,6 +1240,7 @@ def historial_movimientos(
             "motivo": h.motivo,
             "cambios": h.cambios,
             "usuario": usuario_map.get(h.id_usuario),
+            "comprobante_url": respaldo_map.get(h.id_historial),
             "fecha": str(h.created_at),
         })
 

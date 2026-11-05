@@ -25,6 +25,8 @@ class DetalleProgramaAlumno(Base):
     numero_formulario_descuento = Column(String(50), nullable=True)
     fecha_inscripcion = Column(Date, nullable=True)
     carga_historica = Column(Boolean, nullable=False, default=False)
+    inscripcion_confirmada = Column(Boolean, nullable=False, default=False)
+    beca_confirmada = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

@@ -1,7 +1,7 @@
 from datetime import datetime, date
 from decimal import Decimal
 from enum import Enum
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from schemas.alumno import AlumnoBase, AlumnoResponse
 from schemas.modalidad_academica import ModalidadAcademicaResponse
 from schemas.carrera import CarreraResponse
@@ -72,6 +72,13 @@ class DetalleProgramaAlumnoUpdate(BaseModel):
     fecha_inscripcion: date | None = None
     motivo: str | None = None
 
+class RetirarRequest(BaseModel):
+    motivo: str | None = None  # autoservicio: opcional, no se infla el flujo del alumno
+
+class RetiroAdministrativoRequest(BaseModel):
+    motivo: str = Field(min_length=1)  # admin: obligatorio
+    respaldo: str | None = None  # opcional: solo el motivo es obligatorio
+
 class DetalleProgramaAlumnoResponse(DetalleProgramaAlumnoBase):
     id_detalle_programa_alumno: int
     alumno: AlumnoResponse
@@ -80,6 +87,8 @@ class DetalleProgramaAlumnoResponse(DetalleProgramaAlumnoBase):
     programa_version_edicion: ProgramaVersionEdicionResponse | None = None
     tipo_descuento: TipoDescuentoResponse | None = None
     control_documentacion: list[ControlDocumentacionResponse] = []
+    inscripcion_confirmada: bool = False
+    beca_confirmada: bool = False
     created_at: datetime
     updated_at: datetime
 

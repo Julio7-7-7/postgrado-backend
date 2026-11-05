@@ -507,6 +507,27 @@ def solicitar(
     if current_user.profile_type != "alumno" or not current_user.id_profile:
         raise HTTPException(status_code=400, detail="El usuario actual no es un alumno")
 
+    solicitud_rechazada = db.query(Solicitud).filter(
+        Solicitud.id_alumno == current_user.id_profile,
+        Solicitud.estado == "rechazado",
+    ).first()
+    dpa_ids_alumno = [
+        d[0] for d in db.query(DetalleProgramaAlumno.id_detalle_programa_alumno).filter(
+            DetalleProgramaAlumno.id_alumno == current_user.id_profile
+        ).all()
+    ]
+    retiro_administrativo = db.query(HistorialInscripcion).filter(
+        HistorialInscripcion.id_detalle_origen.in_(dpa_ids_alumno),
+        HistorialInscripcion.tipo_movimiento == "retiro",
+        HistorialInscripcion.id_usuario.isnot(None),
+        HistorialInscripcion.id_usuario != current_user.id_usuario,
+    ).first() if dpa_ids_alumno else None
+    if solicitud_rechazada or retiro_administrativo:
+        raise HTTPException(status_code=400, detail=(
+            "Tenés una solicitud rechazada por administración. "
+            "Contactá a la institución para gestionar una nueva solicitud."
+        ))
+
     solicitud, tipo_codigo = _crear_solicitud_interna(current_user.id_profile, data, db)
     return _solicitud_a_response(solicitud, tipo_codigo, db)
 

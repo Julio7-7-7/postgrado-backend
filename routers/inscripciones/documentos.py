@@ -28,24 +28,12 @@ class AprobarTodosRequest(BaseModel):
     ids: list[int] | None = None
 
 
-def verificar_inscripcion_automatica(id_detalle: int, db: Session):
-    detalle = db.query(DetalleProgramaAlumno).filter(
-        DetalleProgramaAlumno.id_detalle_programa_alumno == id_detalle
-    ).first()
+def _permiso_por_origen(origen: str) -> str:
+    return "documentos.aprobar_beca" if origen == "beca" else "documentos.aprobar_inscripcion"
 
-    controles_obligatorios = db.query(ControlDocumentacion).filter(
-        ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
-        ControlDocumentacion.obligatorio == True
-    ).all()
 
-    if not controles_obligatorios:
-        return
-
-    todos_aceptados = all(c.estado == "aceptado" for c in controles_obligatorios)
-
-    if todos_aceptados and detalle.estado == "postulante":
-        detalle.estado = "inscrito"
-        db.commit()
+def _tiene_permiso(current_user: UserResponse, codigo: str) -> bool:
+    return any(p.codigo == codigo for p in current_user.permisos)
 
 
 def _verificar_ownership_detalle(id_detalle: int, current_user: UserResponse, db: Session):
@@ -179,7 +167,7 @@ def _serializar_controles(db: Session, controles) -> list[dict]:
 
 
 @router.post("/aprobar-todos/{id_detalle}", response_model=list[ControlDocumentacionResponse])
-def aprobar_todos(id_detalle: int, data: AprobarTodosRequest | None = None, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.aprobar"))):
+def aprobar_todos(id_detalle: int, data: AprobarTodosRequest | None = None, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     detalle = db.query(DetalleProgramaAlumno).filter(
         DetalleProgramaAlumno.id_detalle_programa_alumno == id_detalle
     ).first()
@@ -188,11 +176,18 @@ def aprobar_todos(id_detalle: int, data: AprobarTodosRequest | None = None, db: 
     if detalle and es_alumno_actual(current_user, detalle.id_alumno, db):
         raise HTTPException(status_code=403, detail="No podés aprobar tu propia documentación")
 
+    origenes_permitidos = [
+        o for o in ("inscripcion", "beca") if _tiene_permiso(current_user, _permiso_por_origen(o))
+    ]
+    if not origenes_permitidos:
+        raise HTTPException(status_code=403, detail="Permiso denegado: no podés aprobar documentos")
+
     controles = db.query(ControlDocumentacion).options(
         joinedload(ControlDocumentacion.requisito)
     ).filter(
         ControlDocumentacion.id_detalle_programa_alumno == id_detalle,
         ControlDocumentacion.estado.in_(["pendiente", "entregado"]),
+        ControlDocumentacion.origen.in_(origenes_permitidos),
     ).all()
 
     if data and data.ids:
@@ -212,20 +207,22 @@ def aprobar_todos(id_detalle: int, data: AprobarTodosRequest | None = None, db: 
         c.revisado_por_id_usuario = current_user.id_usuario
     db.commit()
 
-    verificar_inscripcion_automatica(id_detalle, db)
-
     for c in controles:
         db.refresh(c)
     return _serializar_controles(db, controles)
 
 
 @router.patch("/{id}", response_model=ControlDocumentacionResponse)
-def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.aprobar"))):
+def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     control = db.query(ControlDocumentacion).filter(
         ControlDocumentacion.id_control_documentacion == id
     ).first()
     if not control:
         raise HTTPException(status_code=404, detail="No encontrado")
+
+    permiso_necesario = _permiso_por_origen(control.origen)
+    if not _tiene_permiso(current_user, permiso_necesario):
+        raise HTTPException(status_code=403, detail=f"Permiso denegado: se requiere '{permiso_necesario}'")
 
     if data.estado in ["aceptado", "rechazado"]:
         detalle = db.query(DetalleProgramaAlumno).filter(
@@ -250,9 +247,6 @@ def editar(id: int, data: ControlDocumentacionUpdate, db: Session = Depends(get_
         control.revisado_por_id_usuario = current_user.id_usuario
     db.commit()
     db.refresh(control)
-
-    if data.estado == "aceptado":
-        verificar_inscripcion_automatica(control.id_detalle_programa_alumno, db)
 
     return _serializar_controles(db, [control])[0]
 
