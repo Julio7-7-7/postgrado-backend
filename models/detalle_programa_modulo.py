@@ -44,6 +44,10 @@ class DetalleProgramaModulo(Base):
         return self.programa_version_edicion.programa_version.programa.nombre_programa
 
     @property
+    def programa_codigo(self) -> str | None:
+        return self.programa_version_edicion.programa_version.programa.codigo
+
+    @property
     def id_tipo_programa(self) -> int:
         return self.programa_version_edicion.programa_version.programa.id_tipo_programa
 

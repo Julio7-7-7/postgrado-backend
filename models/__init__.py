@@ -17,6 +17,7 @@ from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.requisito import Requisito
 from models.control_documentacion import ControlDocumentacion
 from models.historial_modulo import HistorialModulo
+from models.lista_modulo_generada import ListaModuloGenerada
 from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
 from models.modalidad_requisito import ModalidadRequisito
