@@ -74,9 +74,10 @@ def seed():
 
         "administrativos.ver", "administrativos.crear", "administrativos.editar",
 
-        "alumnos.ver", "alumnos.crear", "alumnos.editar",
+        "alumnos.ver", "alumnos.crear", "alumnos.editar", "alumnos.retirar_administrativo",
+        "alumnos.confirmar_inscripcion_beca",
         "solicitudes.aprobar",
-        "documentos.revisar", "documentos.aprobar",
+        "documentos.revisar", "documentos.aprobar_inscripcion", "documentos.aprobar_beca",
 
         "pagos.ver", "pagos.registrar", "pagos.anular",
 
@@ -145,7 +146,7 @@ def seed():
             # acá, esa lectura ya está abierta a cualquier logueado (ver
             # routers/academicos/modalidades.py y AGENTS.md). Hasta el
             # 2026-09-28 estuvieron acá como parche puntual para ese select.
-            "documentos.revisar", "documentos.aprobar",
+            "documentos.revisar", "documentos.aprobar_inscripcion",
             "notas.ver",
             "informes_notas.gestionar", "certificados.gestionar",
             "historial.ver",
@@ -176,6 +177,7 @@ def seed():
             "dashboard.ver",
             "pagos.ver", "pagos.registrar", "pagos.anular",
             "historial.ver",
+            "documentos.revisar", "documentos.aprobar_beca",
             # Informe Económico/Pagos leen Programa/Versión/Edición/Tipo de
             # Descuento/Carrera como referencia (selects, columnas), pero
             # "Gestionar" esos catálogos no es de Adm Contable en la tabla de
@@ -203,10 +205,11 @@ def seed():
             "programacion_modulo.ver",
             "docentes.ver",
             "contrataciones.ver", "contrataciones.editar",
-            "alumnos.ver", "alumnos.editar",
+            "alumnos.ver", "alumnos.editar", "alumnos.retirar_administrativo",
+            "alumnos.confirmar_inscripcion_beca",
             "solicitudes.aprobar",
             "pagos.ver",
-            "documentos.revisar", "documentos.aprobar",
+            "documentos.revisar", "documentos.aprobar_inscripcion", "documentos.aprobar_beca",
             "notas.ver", "notas.aprobar", "notas.recuperatorio",
             "informes_notas.gestionar", "certificados.gestionar",
             "reportes.ver", "reportes.generar",
@@ -670,9 +673,12 @@ def _descripcion_permiso(codigo: str) -> str:
         "alumnos.ver": "Ver listado de alumnos",
         "alumnos.crear": "Crear alumnos",
         "alumnos.editar": "Editar alumnos",
+        "alumnos.retirar_administrativo": "Retiro administrativo de un alumno (inscrito/incorporado/finalizado): anula la beca y rechaza documentos pendientes",
+        "alumnos.confirmar_inscripcion_beca": "Confirmar o rechazar explícitamente la inscripción y la beca de un alumno (SCRUM-8)",
         "solicitudes.aprobar": "Aprobar o rechazar solicitudes académicas",
         "documentos.revisar": "Revisar documentos de alumnos",
-        "documentos.aprobar": "Aprobar o rechazar documentos",
+        "documentos.aprobar_inscripcion": "Aprobar o rechazar documentos de inscripción",
+        "documentos.aprobar_beca": "Aprobar o rechazar documentos de beca",
         "pagos.ver": "Ver registro de pagos",
         "pagos.registrar": "Registrar pagos",
         "pagos.anular": "Anular transacciones de pago (dar de baja)",

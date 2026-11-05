@@ -84,7 +84,7 @@ def aplicar_a_todos(
     (cuando terminan siendo el mismo valor, para no repetir el alta uno por
     uno). Misma mecánica que crear(): nunca edita, crea una fila nueva activa
     por cada tipo de programa y desactiva la anterior de cada uno."""
-    tipos = db.query(TipoPrograma).all()
+    tipos = db.query(TipoPrograma).filter(TipoPrograma.estado == "activo").all()
     creados: list[PlazoCalificacion] = []
     try:
         for tipo in tipos:

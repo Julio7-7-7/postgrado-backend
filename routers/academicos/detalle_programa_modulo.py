@@ -6,7 +6,10 @@ from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.detalle_programa_modulo import DetalleProgramaModulo
+from models.detalle_programa_alumno import DetalleProgramaAlumno
+from models.alumno import Alumno
 from models.historial_modulo import HistorialModulo
+from models.lista_modulo_generada import ListaModuloGenerada
 from models.contratacion_docente import ContratacionDocente
 from models.modulo import Modulo
 from models.programa_version import ProgramaVersion
@@ -14,10 +17,16 @@ from models.programa_version_edicion import ProgramaVersionEdicion
 from models.disposicion_horas import DisposicionHoras
 from models.horario import Horario
 from routers.academicos.horarios import calcular_horas_cubiertas
+from routers.pagos.matriz import _estado_financiero
 from schemas.detalle_programa_modulo import DetalleProgramaModuloCreate, DetalleProgramaModuloUpdate, DetalleProgramaModuloResponse, ReordenarRequest
+from schemas.detalle_programa_alumno import AlumnoBasico
+from schemas.lista_modulo_generada import (
+    ListaModuloGenerarRequest, ListaModuloGenerarResponse, ListaModuloHistorialResponse, AlumnoListaModulo,
+)
 from schemas.auth import UserResponse
+from schemas.enums import ESTADOS_CON_CALIFICACION
 from routers._edition_state import actualizar_estado_edicion
-from routers._utils import sumar_dias_habiles
+from routers._utils import sumar_dias_habiles, nombre_usuario
 
 router = APIRouter(
     prefix="/detalle-programa-modulo",
@@ -506,3 +515,158 @@ def editar(id: int, data: DetalleProgramaModuloUpdate, db: Session = Depends(get
     ).first()
     poblar_docente_y_contratacion(detalle)
     return detalle
+
+
+def _listar_candidatos_lista_modulo(db: Session, id: int) -> tuple[DetalleProgramaModulo, list[dict]]:
+    """Candidatos para la lista de programación de un módulo (SCRUM-20): alumnos
+    de la edición en ESTADOS_CON_CALIFICACION (inscrito/incorporado/finalizado/
+    graduado — mismo set que ya usa notas para "quién cursa módulos"), con su
+    estado de pago para ESTE módulo (misma cuenta que la matriz de pagos, via
+    _estado_financiero). Un postulante/observado todavía no fue confirmado para
+    cursar nada — no corresponde programarlo en un módulo (bug real 2026-11:
+    aparecía un postulante en la lista); un retirado tampoco. No persiste nada —
+    el llamador decide qué hacer con la lista (mostrarla para selección manual,
+    o filtrarla y generar el registro de auditoría)."""
+    dpm = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == id
+    ).first()
+    if not dpm:
+        raise HTTPException(status_code=404, detail="Módulo no encontrado")
+
+    edicion = dpm.programa_version_edicion
+    precio = float(edicion.precio or 0)
+    matricula = float(edicion.matricula or 0)
+
+    dpm_list = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion == edicion.id_programa_version_edicion
+    ).all()
+    dpas = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion == edicion.id_programa_version_edicion,
+        DetalleProgramaAlumno.estado.in_(ESTADOS_CON_CALIFICACION),
+    ).all()
+    alumnos_map = {
+        a.id_alumno: a
+        for a in db.query(Alumno).filter(Alumno.id_alumno.in_({d.id_alumno for d in dpas})).all()
+    } if dpas else {}
+
+    candidatos = []
+    for dpa in dpas:
+        est = _estado_financiero(db, dpa, dpm_list, precio, matricula)
+        esperado = est["expecteds"].get(id, 0.0)
+        pagado = est["pagado_por_dpm"].get(id, 0.0)
+        pago_ok = (pagado >= esperado - 0.005) if esperado else True
+        alumno = alumnos_map.get(dpa.id_alumno)
+        if not alumno:
+            continue
+        candidatos.append({
+            "id_detalle_programa_alumno": dpa.id_detalle_programa_alumno,
+            "alumno": AlumnoBasico(
+                id_alumno=alumno.id_alumno, nombre=alumno.nombre, apellido=alumno.apellido,
+                ci=alumno.ci, numero_registro=alumno.numero_registro, expedido=alumno.expedido,
+                correo=alumno.correo, celular=alumno.celular,
+            ).model_dump(),
+            "pago_ok": pago_ok,
+        })
+    return dpm, candidatos
+
+
+@router.get("/{id}/lista-programacion/candidatos", response_model=list[AlumnoListaModulo])
+def candidatos_lista_programacion(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("programacion_modulo.editar")),
+):
+    """Vista previa de candidatos antes de generar (SCRUM-20): no persiste nada —
+    el frontend la usa para armar la selección manual (tildar/destildar por
+    alumno) antes de confirmar con POST /lista-programacion."""
+    _, candidatos = _listar_candidatos_lista_modulo(db, id)
+    return candidatos
+
+
+@router.post("/{id}/lista-programacion", response_model=ListaModuloGenerarResponse, status_code=201)
+def generar_lista_programacion(
+    id: int,
+    data: ListaModuloGenerarRequest,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("programacion_modulo.editar")),
+):
+    """Genera la lista de programación del módulo para CPD (SCRUM-20) a partir de
+    una selección explícita de alumnos (ids_alumnos) — el usuario arma esa
+    selección a mano en el frontend sobre /lista-programacion/candidatos,
+    pudiendo incluir puntualmente a alguien que no pagó o excluir a alguien que
+    sí pagó. incluyo_no_pagados queda derivado de si la selección final
+    contiene algún pago_ok=False. Cada generación queda auditada en
+    lista_modulo_generada — append-only, no se edita ni se borra."""
+    dpm, candidatos = _listar_candidatos_lista_modulo(db, id)
+    candidatos_por_id = {c["id_detalle_programa_alumno"]: c for c in candidatos}
+
+    alumnos_out = [candidatos_por_id[i] for i in data.ids_alumnos if i in candidatos_por_id]
+    if not alumnos_out:
+        raise HTTPException(status_code=400, detail="Seleccioná al menos un alumno para la lista")
+
+    registro = ListaModuloGenerada(
+        id_detalle_programa_modulo=id,
+        id_usuario=current_user.id_usuario,
+        incluyo_no_pagados=any(not a["pago_ok"] for a in alumnos_out),
+        alumnos=alumnos_out,
+        cantidad_alumnos=len(alumnos_out),
+    )
+    db.add(registro)
+    db.commit()
+    db.refresh(registro)
+    return _lista_modulo_a_response(registro, dpm, db)
+
+
+def _lista_modulo_a_response(registro: ListaModuloGenerada, dpm: DetalleProgramaModulo, db: Session) -> ListaModuloGenerarResponse:
+    return ListaModuloGenerarResponse(
+        id_lista_modulo=registro.id_lista_modulo,
+        incluyo_no_pagados=registro.incluyo_no_pagados,
+        cantidad_alumnos=registro.cantidad_alumnos,
+        created_at=registro.created_at,
+        alumnos=registro.alumnos,
+        programa=dpm.programa_nombre,
+        programa_codigo=dpm.programa_codigo,
+        modulo_nombre=dpm.modulo.nombre_modulo,
+        modulo_sigla=dpm.modulo.sigla,
+        modulo_orden=dpm.orden,
+        edicion=dpm.edicion,
+        generado_por=nombre_usuario(db, registro.id_usuario),
+    )
+
+
+@router.get("/{id}/lista-programacion/historial", response_model=list[ListaModuloHistorialResponse])
+def historial_lista_programacion(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("programacion_modulo.ver")),
+):
+    registros = db.query(ListaModuloGenerada).filter(
+        ListaModuloGenerada.id_detalle_programa_modulo == id
+    ).order_by(ListaModuloGenerada.created_at.desc()).all()
+    return [
+        ListaModuloHistorialResponse(
+            id_lista_modulo=r.id_lista_modulo,
+            incluyo_no_pagados=r.incluyo_no_pagados,
+            cantidad_alumnos=r.cantidad_alumnos,
+            created_at=r.created_at,
+            generado_por=nombre_usuario(db, r.id_usuario),
+        )
+        for r in registros
+    ]
+
+
+@router.get("/{id}/lista-programacion/{id_lista}", response_model=ListaModuloGenerarResponse)
+def obtener_lista_programacion(
+    id: int,
+    id_lista: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("programacion_modulo.ver")),
+):
+    """Reimpresión de una lista ya generada (historial), con el detalle completo de alumnos."""
+    registro = db.query(ListaModuloGenerada).filter(
+        ListaModuloGenerada.id_lista_modulo == id_lista,
+        ListaModuloGenerada.id_detalle_programa_modulo == id,
+    ).first()
+    if not registro:
+        raise HTTPException(status_code=404, detail="Lista no encontrada")
+    return _lista_modulo_a_response(registro, registro.detalle_programa_modulo, db)

@@ -142,7 +142,10 @@ def query_base(db):
     return db.query(ProgramaVersionEdicion).options(
         joinedload(ProgramaVersionEdicion.programa_version)
         .joinedload(ProgramaVersion.programa)
-        .joinedload(Programa.tipo_programa)
+        .joinedload(Programa.tipo_programa),
+        joinedload(ProgramaVersionEdicion.escala_calificacion).joinedload(EscalaCalificacion.tramos),
+        joinedload(ProgramaVersionEdicion.disposicion_horas),
+        joinedload(ProgramaVersionEdicion.plazo_calificacion),
     )
 
 @router.post("/", response_model=ProgramaVersionEdicionResponse, status_code=201)
@@ -311,7 +314,7 @@ def buscar_postulantes(
     q: str = Query("", max_length=100),
     limit: int = Query(20, ge=1, le=50),
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.ver")),
+    current_user: UserResponse = Depends(require_permiso("documentos.revisar")),
 ):
     """Búsqueda global por apellido/nombre/CI sobre inscripciones activas, para
     encontrar rápido la inscripción de un alumno que cursa varias cosas en la
@@ -462,8 +465,8 @@ def _serializar_postulante(
         control_data.append({
             "id_control_documentacion": c.id_control_documentacion,
             "id_requisito": c.id_requisito,
+            "origen": c.origen,
             "estado": c.estado,
-            "obligatorio": c.obligatorio,
             "url_documento": c.url_documento,
             "fecha_entrega": str(c.fecha_entrega) if c.fecha_entrega else None,
             "fecha_revision": str(c.fecha_revision) if c.fecha_revision else None,
@@ -482,7 +485,10 @@ def _serializar_postulante(
                     if detalle.id_carrera and detalle.id_carrera in carreras_map else None),
         "estado": detalle.estado,
         "fecha_inscripcion": str(detalle.fecha_inscripcion) if detalle.fecha_inscripcion else None,
+        "id_tipo_descuento": detalle.id_tipo_descuento,
         "descuento_aplicado": float(detalle.descuento_aplicado) if detalle.descuento_aplicado else 0,
+        "inscripcion_confirmada": detalle.inscripcion_confirmada,
+        "beca_confirmada": detalle.beca_confirmada,
         "numero_formulario_descuento": detalle.numero_formulario_descuento,
         "modulo_inicio": detalle.modulo_inicio,
         "alumno": {
@@ -543,7 +549,7 @@ def _mapas_postulantes(db: Session, detalles: list[DetalleProgramaAlumno]) -> tu
 
 
 @router.get("/{id}/postulantes")
-def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("alumnos.ver"))):
+def postulantes_por_edicion(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("documentos.revisar"))):
     pve = db.query(ProgramaVersionEdicion).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == id
     ).first()

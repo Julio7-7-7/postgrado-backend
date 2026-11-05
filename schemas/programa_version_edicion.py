@@ -3,6 +3,9 @@ from datetime import datetime, date
 from enum import Enum
 from schemas.programa_version import ProgramaVersionResponse
 from schemas.enums import ModalidadEnum
+from schemas.escala_calificacion import EscalaCalificacionResponse
+from schemas.disposicion_horas import DisposicionHorasResponse
+from schemas.plazo_calificacion import PlazoCalificacionResponse
 
 class EstadoEdicionEnum(str, Enum):
     programado = "programado"
@@ -132,6 +135,9 @@ class ProgramaVersionEdicionResponse(ProgramaVersionEdicionBase):
     id_escala_calificacion: int | None = None
     id_disposicion_horas: int | None = None
     id_plazo_calificacion: int | None = None
+    escala_calificacion: EscalaCalificacionResponse | None = None
+    disposicion_horas: DisposicionHorasResponse | None = None
+    plazo_calificacion: PlazoCalificacionResponse | None = None
     created_at: datetime
     updated_at: datetime
 

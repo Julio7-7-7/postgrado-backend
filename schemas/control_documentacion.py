@@ -9,11 +9,15 @@ class EstadoControlEnum(str, Enum):
     aceptado = "aceptado"
     rechazado = "rechazado"
 
+class OrigenControlEnum(str, Enum):
+    inscripcion = "inscripcion"
+    beca = "beca"
+
 class ControlDocumentacionBase(BaseModel):
     id_detalle_programa_alumno: int
     id_requisito: int
     url_documento: str | None = None
-    obligatorio: bool = False
+    origen: OrigenControlEnum = OrigenControlEnum.inscripcion
     estado: EstadoControlEnum = EstadoControlEnum.pendiente
     fecha_entrega: date | None = None
     fecha_revision: date | None = None
@@ -25,7 +29,6 @@ class ControlDocumentacionCreate(ControlDocumentacionBase):
 class ControlDocumentacionUpdate(BaseModel):
     url_documento: str | None = None
     estado: EstadoControlEnum | None = None
-    obligatorio: bool | None = None
     fecha_entrega: date | None = None
     fecha_revision: date | None = None
     observaciones: str | None = None
