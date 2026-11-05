@@ -600,7 +600,8 @@ def generar_lista_programacion(
     dpm, candidatos = _listar_candidatos_lista_modulo(db, id)
     candidatos_por_id = {c["id_detalle_programa_alumno"]: c for c in candidatos}
 
-    alumnos_out = [candidatos_por_id[i] for i in data.ids_alumnos if i in candidatos_por_id]
+    ids_unicos = dict.fromkeys(data.ids_alumnos)  # dedupe preservando orden (QA F-01: un id repetido duplicaba la fila en el snapshot)
+    alumnos_out = [candidatos_por_id[i] for i in ids_unicos if i in candidatos_por_id]
     if not alumnos_out:
         raise HTTPException(status_code=400, detail="Seleccioná al menos un alumno para la lista")
 
