@@ -75,6 +75,9 @@ class DetalleProgramaAlumnoUpdate(BaseModel):
 class RetirarRequest(BaseModel):
     motivo: str | None = None  # autoservicio: opcional, no se infla el flujo del alumno
 
+class CarpetaFisicaRequest(BaseModel):
+    recibida: bool
+
 class RetiroAdministrativoRequest(BaseModel):
     motivo: str = Field(min_length=1)  # admin: obligatorio
     respaldo: str | None = None  # opcional: solo el motivo es obligatorio
@@ -89,6 +92,11 @@ class DetalleProgramaAlumnoResponse(DetalleProgramaAlumnoBase):
     control_documentacion: list[ControlDocumentacionResponse] = []
     inscripcion_confirmada: bool = False
     beca_confirmada: bool = False
+    fecha_confirmacion_inscripcion: datetime | None = None
+    carpeta_fisica_recibida: bool = False
+    fecha_recepcion_carpeta: datetime | None = None
+    fecha_limite_carpeta_fisica: date | None = None
+    dias_restantes_carpeta_fisica: int | None = None
     created_at: datetime
     updated_at: datetime
 

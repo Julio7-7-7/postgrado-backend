@@ -85,6 +85,7 @@ def seed():
         "disposicion_horas.ver", "disposicion_horas.crear",
         "escala_calificacion.ver", "escala_calificacion.crear",
         "plazo_calificacion.ver", "plazo_calificacion.crear",
+        "plazo_entrega_fisica.ver", "plazo_entrega_fisica.crear",
         "modalidades_academicas.ver", "modalidades_academicas.crear", "modalidades_academicas.editar",
         "carreras.ver", "carreras.crear", "carreras.editar",
         "requisitos.ver", "requisitos.crear", "requisitos.editar", "requisitos.eliminar",
@@ -137,6 +138,7 @@ def seed():
             "disposicion_horas.ver", "disposicion_horas.crear",
             "escala_calificacion.ver", "escala_calificacion.crear",
             "plazo_calificacion.ver", "plazo_calificacion.crear",
+            "plazo_entrega_fisica.ver", "plazo_entrega_fisica.crear",
             "alumnos.ver", "alumnos.crear", "alumnos.editar",
             "carreras.ver", "carreras.crear", "carreras.editar",
             # El flujo de Inscripción/Incorporación lee Modalidad Académica y
@@ -220,6 +222,7 @@ def seed():
             "disposicion_horas.ver",
             "escala_calificacion.ver",
             "plazo_calificacion.ver",
+            "plazo_entrega_fisica.ver",
             "requisitos.ver",
         ],
 
@@ -691,6 +694,8 @@ def _descripcion_permiso(codigo: str) -> str:
         "escala_calificacion.crear": "Crear/activar escala de calificación por tipo de programa",
         "plazo_calificacion.ver": "Ver plazo de calificación por tipo de programa",
         "plazo_calificacion.crear": "Crear/activar plazo de calificación por tipo de programa (activa el nuevo, desactiva el anterior)",
+        "plazo_entrega_fisica.ver": "Ver plazo de entrega de carpeta física por tipo de programa",
+        "plazo_entrega_fisica.crear": "Crear/activar plazo de entrega de carpeta física por tipo de programa (activa el nuevo, desactiva el anterior)",
         "modalidades_academicas.ver": "Ver modalidades académicas",
         "modalidades_academicas.editar": "Editar modalidades académicas",
         "carreras.ver": "Ver carreras",
