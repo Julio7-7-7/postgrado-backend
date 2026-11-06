@@ -12,6 +12,7 @@ from models.modulo import Modulo
 from models.disposicion_horas import DisposicionHoras
 from models.escala_calificacion import EscalaCalificacion
 from models.plazo_calificacion import PlazoCalificacion
+from models.plazo_entrega_fisica import PlazoEntregaFisica
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
@@ -230,6 +231,13 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
         ).first()
         if plazo:
             nueva.id_plazo_calificacion = plazo.id_plazo_calificacion
+
+        plazo_entrega = db.query(PlazoEntregaFisica).filter(
+            PlazoEntregaFisica.id_tipo_programa == tipo.id_tipo_programa,
+            PlazoEntregaFisica.estado == "activo",
+        ).first()
+        if plazo_entrega:
+            nueva.id_plazo_entrega_fisica = plazo_entrega.id_plazo_entrega_fisica
 
         if disposicion and disposicion.creditos_minimos:
             total_creditos = sum(m.creditos for m in modulos)
@@ -489,6 +497,7 @@ def _serializar_postulante(
         "descuento_aplicado": float(detalle.descuento_aplicado) if detalle.descuento_aplicado else 0,
         "inscripcion_confirmada": detalle.inscripcion_confirmada,
         "beca_confirmada": detalle.beca_confirmada,
+        "carpeta_fisica_recibida": detalle.carpeta_fisica_recibida,
         "numero_formulario_descuento": detalle.numero_formulario_descuento,
         "modulo_inicio": detalle.modulo_inicio,
         "alumno": {

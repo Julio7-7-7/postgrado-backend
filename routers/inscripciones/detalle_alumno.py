@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from datetime import date
+from datetime import date, datetime
 from sqlalchemy.orm import Session, joinedload
 import math
 from database import get_db
@@ -27,12 +27,12 @@ from passlib.context import CryptContext
 from schemas.detalle_programa_alumno import (
     DetalleProgramaAlumnoCreate, DetalleProgramaAlumnoUpdate, DetalleProgramaAlumnoResponse,
     DetalleProgramaAlumnoHistoricoCreate, InscripcionEdicionItem, PaginatedInscripcionesResponse, AlumnoBasico,
-    FormularioDescuentoUpdate, RetirarRequest, RetiroAdministrativoRequest,
+    FormularioDescuentoUpdate, RetirarRequest, RetiroAdministrativoRequest, CarpetaFisicaRequest,
 )
 from schemas.confirmacion_dpa import RechazarBecaRequest
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
-from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64
+from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -565,6 +565,9 @@ def mi_inscripcion(id: int, db: Session = Depends(get_db), current_user: UserRes
     ).first()
     if not detalle:
         raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    fecha_limite = fecha_limite_entrega_fisica(detalle)
+    detalle.fecha_limite_carpeta_fisica = fecha_limite
+    detalle.dias_restantes_carpeta_fisica = (fecha_limite - date.today()).days if fecha_limite else None
     return detalle
 
 
@@ -1115,6 +1118,7 @@ def confirmar(
             raise HTTPException(status_code=400, detail="La beca todavía no fue resuelta (aceptada o rechazada)")
         detalle.estado = "inscrito"
         detalle.inscripcion_confirmada = True
+        detalle.fecha_confirmacion_inscripcion = datetime.utcnow()
 
     db.add(HistorialInscripcion(
         id_detalle_origen=id, id_detalle_destino=id, id_solicitud=None,
@@ -1124,6 +1128,30 @@ def confirmar(
     ))
     db.commit()
     db.refresh(detalle)
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(DetalleProgramaAlumno.id_detalle_programa_alumno == id)
+    ).first()
+
+
+@router.patch("/{id}/carpeta-fisica", response_model=DetalleProgramaAlumnoResponse)
+def marcar_carpeta_fisica(
+    id: int,
+    data: CarpetaFisicaRequest,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("documentos.revisar")),
+):
+    """Marca si la carpeta física del alumno llegó a la facultad (SCRUM-19) —
+    cierra (o reabre, por error de carga) el plazo de entrega. No hay
+    tracking digital de asistencia/entrega en el sistema fuera de este flag:
+    es la única forma de que el aviso de vencimiento se apague."""
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    detalle.carpeta_fisica_recibida = data.recibida
+    detalle.fecha_recepcion_carpeta = datetime.utcnow() if data.recibida else None
+    db.commit()
     return _cargar_con_relations(
         db.query(DetalleProgramaAlumno).filter(DetalleProgramaAlumno.id_detalle_programa_alumno == id)
     ).first()
