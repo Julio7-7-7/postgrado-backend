@@ -1,4 +1,8 @@
+import io
+from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook
 from sqlalchemy.orm import Session, joinedload
 from database import get_db
 from dependencies import get_current_user, require_permiso, require_permiso_o
@@ -18,6 +22,7 @@ from models.control_documentacion import ControlDocumentacion
 from models.nota_historial import NotaHistorial
 from models.justificante_recuperatorio import JustificanteRecuperatorio
 from models.docente import Docente
+from models.horario import Horario
 from schemas.nota_historial import NotaHistorialResponse
 from schemas.nota import (
     NotaCreate, NotaUpdate, NotaResponse,
@@ -788,6 +793,85 @@ def notas_por_modulo(
         })
 
     return resultado
+
+
+_DIAS_SEMANA = {"lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3, "viernes": 4, "sabado": 5, "domingo": 6}
+
+
+def _fechas_clase(db: Session, dm: DetalleProgramaModulo) -> list:
+    """Fechas reales de clase del módulo (SCRUM-13): día de la semana de cada
+    horario activo, repetido entre fecha_inicio y fecha_fin. Si falta alguno
+    de los dos datos, devuelve lista vacía — el Excel sale sin columnas de
+    fecha en vez de fallar (no es un error, faltan datos opcionales)."""
+    if not dm.fecha_inicio or not dm.fecha_fin:
+        return []
+    dias = db.query(Horario).filter(
+        Horario.id_detalle_programa_modulo == dm.id_detalle_programa_modulo,
+        Horario.estado == "activo",
+    ).all()
+    weekdays = {_DIAS_SEMANA[h.dia] for h in dias if h.dia in _DIAS_SEMANA}
+    if not weekdays:
+        return []
+    fechas = []
+    actual = dm.fecha_inicio
+    while actual <= dm.fecha_fin:
+        if actual.weekday() in weekdays:
+            fechas.append(actual)
+        actual += timedelta(days=1)
+    return fechas
+
+
+@router.get("/por-modulo/{id_dpm}/asistencia")
+def exportar_asistencia(
+    id_dpm: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("notas.ver")),
+):
+    """Planilla Excel para que el docente marque asistencia a mano (SCRUM-13)
+    — no es tracking digital, el sistema no tiene ese concepto. Misma
+    autorización que GET /por-modulo/{id_dpm}: un docente solo puede exportar
+    el roster de un módulo que efectivamente dicta."""
+    if _es_docente(current_user):
+        if not current_user.id_profile or not _tiene_contratacion(db, id_dpm, current_user.id_profile):
+            raise HTTPException(status_code=403, detail="El módulo no está asignado a este docente")
+
+    dm = db.query(DetalleProgramaModulo).options(
+        joinedload(DetalleProgramaModulo.modulo),
+    ).filter(DetalleProgramaModulo.id_detalle_programa_modulo == id_dpm).first()
+    if not dm:
+        raise HTTPException(status_code=404, detail="Módulo no encontrado")
+
+    alumnos_en_edicion = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion == dm.id_programa_version_edicion,
+        DetalleProgramaAlumno.estado.in_(ESTADOS_CON_CALIFICACION),
+    ).all()
+    alumno_ids = list({d.id_alumno for d in alumnos_en_edicion})
+    alumnos_db = db.query(Alumno).filter(Alumno.id_alumno.in_(alumno_ids)).all() if alumno_ids else []
+    alumno_map = {a.id_alumno: a for a in alumnos_db}
+    alumnos_ordenados = sorted(
+        (alumno_map[d.id_alumno] for d in alumnos_en_edicion if d.id_alumno in alumno_map),
+        key=lambda a: (a.apellido or "", a.nombre or ""),
+    )
+
+    fechas = _fechas_clase(db, dm)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Asistencia"
+    ws.append([f"{dm.modulo.sigla} — {dm.modulo.nombre_modulo}" if dm.modulo else f"Módulo {id_dpm}"])
+    ws.append(["#", "Apellido", "Nombre", "C.I."] + [f.strftime("%d/%m") for f in fechas])
+    for i, alumno in enumerate(alumnos_ordenados, start=1):
+        ws.append([i, alumno.apellido, alumno.nombre, alumno.ci or ""])
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    nombre_archivo = f"asistencia_{dm.modulo.sigla if dm.modulo else id_dpm}.xlsx"
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nombre_archivo}"'},
+    )
 
 
 @router.get("/transcript/{id_alumno}", response_model=TranscriptResponse)
