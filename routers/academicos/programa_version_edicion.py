@@ -12,6 +12,7 @@ from models.modulo import Modulo
 from models.disposicion_horas import DisposicionHoras
 from models.escala_calificacion import EscalaCalificacion
 from models.plazo_calificacion import PlazoCalificacion
+from models.plazo_entrega_fisica import PlazoEntregaFisica
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
@@ -20,7 +21,7 @@ from models.requisito import Requisito
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
 from models.persona import Persona
-from routers._utils import nombre_usuario, nombres_usuarios_batch
+from routers._utils import nombre_usuario, nombres_usuarios_batch, fecha_limite_entrega_fisica, dias_totales_entrega_fisica
 from schemas.programa_version_edicion import (
     ProgramaVersionEdicionCreate,
     ProgramaVersionEdicionUpdate,
@@ -230,6 +231,13 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
         ).first()
         if plazo:
             nueva.id_plazo_calificacion = plazo.id_plazo_calificacion
+
+        plazo_entrega = db.query(PlazoEntregaFisica).filter(
+            PlazoEntregaFisica.id_tipo_programa == tipo.id_tipo_programa,
+            PlazoEntregaFisica.estado == "activo",
+        ).first()
+        if plazo_entrega:
+            nueva.id_plazo_entrega_fisica = plazo_entrega.id_plazo_entrega_fisica
 
         if disposicion and disposicion.creditos_minimos:
             total_creditos = sum(m.creditos for m in modulos)
@@ -449,6 +457,7 @@ def _serializar_postulante(
 ) -> dict:
     alumno = alumnos_map.get(detalle.id_alumno)
     modalidad = modalidades_map.get(detalle.id_modalidad_academica)
+    fecha_limite = fecha_limite_entrega_fisica(detalle)
     controles = controles_por_detalle.get(detalle.id_detalle_programa_alumno, [])
 
     total_docs = len(controles)
@@ -489,6 +498,10 @@ def _serializar_postulante(
         "descuento_aplicado": float(detalle.descuento_aplicado) if detalle.descuento_aplicado else 0,
         "inscripcion_confirmada": detalle.inscripcion_confirmada,
         "beca_confirmada": detalle.beca_confirmada,
+        "carpeta_fisica_recibida": detalle.carpeta_fisica_recibida,
+        "fecha_limite_carpeta_fisica": str(fecha_limite) if fecha_limite else None,
+        "dias_restantes_carpeta_fisica": (fecha_limite - date.today()).days if fecha_limite else None,
+        "dias_totales_plazo_carpeta_fisica": dias_totales_entrega_fisica(detalle),
         "numero_formulario_descuento": detalle.numero_formulario_descuento,
         "modulo_inicio": detalle.modulo_inicio,
         "alumno": {

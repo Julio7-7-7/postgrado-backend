@@ -20,6 +20,7 @@ from models.control_documentacion import ControlDocumentacion
 from models.contratacion_docente import ContratacionDocente
 from models.orden_pago import OrdenPago
 from schemas.auth import UserResponse
+from routers._utils import fecha_limite_entrega_fisica
 
 router = APIRouter(
     prefix="/dashboard",
@@ -111,11 +112,29 @@ def atencion(db: Session = Depends(get_db), current_user: UserResponse = Depends
         OrdenPago.estado == "emitida"
     ).scalar() or 0
 
+    # Cálculo por fila (no es SQL puro: el plazo cuenta días hábiles,
+    # sumar_dias_habiles es un loop en Python) — el universo de candidatos
+    # (confirmados, carpeta no recibida, no retirados) es chico, no hace
+    # falta optimizar esto a una query agregada.
+    candidatos_carpeta = db.query(DetalleProgramaAlumno).options(
+        joinedload(DetalleProgramaAlumno.programa_version_edicion).joinedload(ProgramaVersionEdicion.plazo_entrega_fisica)
+    ).filter(
+        DetalleProgramaAlumno.carpeta_fisica_recibida == False,
+        DetalleProgramaAlumno.fecha_confirmacion_inscripcion.isnot(None),
+        DetalleProgramaAlumno.estado != "retirado",
+    ).all()
+    hoy = date.today()
+    carpetas_fisicas_vencidas = sum(
+        1 for d in candidatos_carpeta
+        if (fl := fecha_limite_entrega_fisica(d)) and fl < hoy
+    )
+
     return {
         "solicitudes_pendientes": solicitudes_pendientes,
         "documentacion_pendiente": documentacion_pendiente,
         "contrataciones_pendientes": contrataciones_pendientes,
         "ordenes_pendientes_cobro": ordenes_pendientes_cobro,
+        "carpetas_fisicas_vencidas": carpetas_fisicas_vencidas,
     }
 
 

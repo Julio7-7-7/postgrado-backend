@@ -7,7 +7,7 @@ from routers.academicos import (
     programas, programa_version, programa_version_edicion,
     modulos, detalle_programa_modulo, horarios, modalidades,
     tipo_programa, tipo_descuento, requisitos, carreras,
-    disposicion_horas, escala_calificacion, plazo_calificacion,
+    disposicion_horas, escala_calificacion, plazo_calificacion, plazo_entrega_fisica,
 )
 from routers.inscripciones import (
     detalle_alumno, solicitudes, documentos,
@@ -40,6 +40,7 @@ all_routers = [
     disposicion_horas.router,
     escala_calificacion.router,
     plazo_calificacion.router,
+    plazo_entrega_fisica.router,
     programas.router,
     programa_version.router,
     modulos.router,

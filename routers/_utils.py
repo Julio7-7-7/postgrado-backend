@@ -163,6 +163,32 @@ def sumar_dias_habiles(fecha: date, dias: int) -> date:
     return resultado
 
 
+def fecha_limite_entrega_fisica(detalle) -> date | None:
+    """Fecha límite para que un alumno entregue su carpeta física (SCRUM-19):
+    fecha_inscripcion + días hábiles del plazo anclado en su edición.
+    fecha_inscripcion se setea siempre al crear el DetalleProgramaAlumno
+    (postulación a tiempo o aprobación de incorporación/reincorporación/
+    migración) — nunca depende de la confirmación de inscripción de SCRUM-8,
+    que puede tardar mucho más que el plazo físico. None si la edición no
+    tiene plazo anclado — no hay vencimiento que mostrar."""
+    if not detalle.fecha_inscripcion:
+        return None
+    pve = detalle.programa_version_edicion
+    plazo = pve.plazo_entrega_fisica if pve else None
+    if not plazo:
+        return None
+    return sumar_dias_habiles(detalle.fecha_inscripcion, plazo.dias_habiles_plazo)
+
+
+def dias_totales_entrega_fisica(detalle) -> int | None:
+    """Total de días hábiles del plazo anclado en la edición del alumno (o
+    None si no tiene uno) — para calcular la escala de color del aviso en
+    base al % transcurrido, no a un umbral fijo de días."""
+    pve = detalle.programa_version_edicion
+    plazo = pve.plazo_entrega_fisica if pve else None
+    return plazo.dias_habiles_plazo if plazo else None
+
+
 from models.detalle_programa_modulo import DetalleProgramaModulo
 
 
