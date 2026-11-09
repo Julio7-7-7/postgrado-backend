@@ -1168,7 +1168,7 @@ def contar_pendientes(
     return {"count": query.count()}
 
 
-@router.get("/mis-solicitudes", response_model=list[SolicitudResponse])
+@router.get("/mis-solicitudes", response_model=list[SolicitudConDetalle])
 def mis_solicitudes(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(get_current_user),
@@ -1185,30 +1185,7 @@ def mis_solicitudes(
         Solicitud.id_alumno == current_user.id_profile,
     ).order_by(Solicitud.id_solicitud.desc()).all()
 
-    result = []
-    for s in solicitudes:
-        docs_total = len(s.documentos)
-        docs_completados = sum(1 for d in s.documentos if d.url_documento)
-        result.append(SolicitudResponse(
-            id_solicitud=s.id_solicitud,
-            id_tipo_solicitud=s.id_tipo_solicitud,
-            tipo_codigo=s.tipo.codigo,
-            id_alumno=s.id_alumno,
-            id_detalle_origen=s.id_detalle_origen,
-            estado=s.estado,
-            motivo=s.motivo,
-            motivo_rechazo=s.motivo_rechazo,
-            created_at=s.created_at,
-            updated_at=s.updated_at,
-            docs_completados=docs_completados,
-            docs_total=docs_total,
-            creado_por_id_usuario=s.creado_por_id_usuario,
-            creado_por=nombre_usuario(db, s.creado_por_id_usuario),
-            documentos=_build_docs_response(s.documentos, db),
-            incorporacion=SolicitudIncorporacionResponse.model_validate(s.incorporacion) if s.incorporacion else None,
-            migracion=SolicitudMigracionResponse.model_validate(s.migracion) if s.migracion else None,
-        ))
-    return result
+    return _load_con_detalle(solicitudes, db)
 
 
 @router.get("/{id_solicitud}", response_model=SolicitudConDetalle)
