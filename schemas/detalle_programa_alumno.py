@@ -97,6 +97,7 @@ class DetalleProgramaAlumnoResponse(DetalleProgramaAlumnoBase):
     fecha_recepcion_carpeta: datetime | None = None
     fecha_limite_carpeta_fisica: date | None = None
     dias_restantes_carpeta_fisica: int | None = None
+    dias_totales_plazo_carpeta_fisica: int | None = None
     created_at: datetime
     updated_at: datetime
 

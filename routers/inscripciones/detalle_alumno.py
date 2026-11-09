@@ -32,7 +32,7 @@ from schemas.detalle_programa_alumno import (
 from schemas.confirmacion_dpa import RechazarBecaRequest
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
-from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica
+from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -568,6 +568,7 @@ def mi_inscripcion(id: int, db: Session = Depends(get_db), current_user: UserRes
     fecha_limite = fecha_limite_entrega_fisica(detalle)
     detalle.fecha_limite_carpeta_fisica = fecha_limite
     detalle.dias_restantes_carpeta_fisica = (fecha_limite - date.today()).days if fecha_limite else None
+    detalle.dias_totales_plazo_carpeta_fisica = dias_totales_entrega_fisica(detalle)
     return detalle
 
 
