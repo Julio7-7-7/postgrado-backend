@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from datetime import datetime, date
-from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima
+from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima, validar_numero_registro
 
 class AlumnoBase(BaseModel):
     ci: str | None = None
@@ -55,6 +55,11 @@ class AlumnoBase(BaseModel):
         if "@" not in v:
             raise ValueError("Correo inválido")
         return v.strip().lower()
+
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
 
 class AlumnoCreate(AlumnoBase):
     genero: GeneroEnum
@@ -117,6 +122,11 @@ class AlumnoUpdate(BaseModel):
         if v is not None and "@" not in v:
             raise ValueError("Correo inválido")
         return v.strip().lower() if v else v
+
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
 
 class AlumnoBuscarResponse(BaseModel):
     id_usuario: int | None = None

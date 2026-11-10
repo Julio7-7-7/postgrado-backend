@@ -2,7 +2,7 @@ import re
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from datetime import datetime, date
 from enum import Enum
-from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima
+from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima, validar_numero_registro
 
 
 def _validar_fortaleza_password(v: str) -> str:
@@ -124,6 +124,11 @@ class RegistroRequest(BaseModel):
         if v and len(v.strip()) < 5:
             raise ValueError("El CI debe tener al menos 5 caracteres")
         return v.strip() if v else v
+
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
 
     @field_validator("pasaporte")
     @classmethod

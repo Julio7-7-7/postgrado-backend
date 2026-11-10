@@ -1,6 +1,6 @@
 from datetime import datetime, date
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
-from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima
+from schemas.enums import GeneroEnum, ExpedidoEnum, validar_edad_minima, validar_numero_registro
 
 
 class SolicitudCreate(BaseModel):
@@ -12,6 +12,11 @@ class SolicitudCreate(BaseModel):
     motivo: str | None = None
     url_documento: str = ""
     id_requisito: int | None = None
+
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
 
 
 class PostulacionCreate(BaseModel):
@@ -58,6 +63,11 @@ class PostulacionCreate(BaseModel):
     def validar_edad(cls, v):
         return validar_edad_minima(v) if v else v
 
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
+
 
 class PostulacionDocumentoCreate(BaseModel):
     token: str
@@ -81,6 +91,11 @@ class SolicitudAdminCreate(BaseModel):
     id_modulo_inicio: int | None = None
     numero_registro: str | None = None
     motivo: str | None = None
+
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
 
 
 class DocumentoSolicitudResponse(BaseModel):
