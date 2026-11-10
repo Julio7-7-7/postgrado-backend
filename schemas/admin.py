@@ -1,7 +1,7 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, field_validator
 from datetime import datetime, date
-from schemas.enums import validar_edad_minima
+from schemas.enums import validar_edad_minima, validar_numero_registro
 
 
 class PermisoResponse(BaseModel):
@@ -106,6 +106,11 @@ class UserAdminUpdate(BaseModel):
     def validar_edad(cls, v):
         return validar_edad_minima(v) if v else v
 
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
+
 
 class UserUpdateRoles(BaseModel):
     roles: list[int]
@@ -139,3 +144,8 @@ class AutoInscribirRequest(BaseModel):
     numero_registro: str | None = None
     numero_titulo_provision: str | None = None
     numero_formulario_descuento: str | None = None
+
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)

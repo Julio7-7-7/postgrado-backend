@@ -8,6 +8,7 @@ from schemas.carrera import CarreraResponse
 from schemas.programa_version_edicion import ProgramaVersionEdicionResponse
 from schemas.tipo_descuento import TipoDescuentoResponse
 from schemas.control_documentacion import ControlDocumentacionResponse
+from schemas.enums import validar_numero_registro
 
 class EstadoDetalleAlumnoEnum(str, Enum):
     postulante = "postulante"
@@ -47,6 +48,11 @@ class DetalleProgramaAlumnoBase(BaseModel):
 
 class DetalleProgramaAlumnoCreate(DetalleProgramaAlumnoBase):
     numero_registro: str | None = None
+
+    @field_validator("numero_registro")
+    @classmethod
+    def validar_numero_registro_campo(cls, v):
+        return validar_numero_registro(v)
 
 class DetalleProgramaAlumnoHistoricoCreate(BaseModel):
     """Carga histórica (backfill): crea/inscribe un alumno en una edición ya cerrada.
