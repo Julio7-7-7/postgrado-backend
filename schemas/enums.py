@@ -17,6 +17,12 @@ def validar_edad_minima(fecha_nacimiento: date) -> date:
     return fecha_nacimiento
 
 
+def validar_numero_registro(v: str | None) -> str | None:
+    if v and not v.strip().isdigit():
+        raise ValueError("El número de registro debe contener solo números")
+    return v.strip() if v else v
+
+
 class GeneroEnum(str, Enum):
     masculino = "masculino"
     femenino = "femenino"
