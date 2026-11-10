@@ -21,6 +21,7 @@ from models.transaccion_pago import TransaccionPago
 from models.modalidad_requisito import ModalidadRequisito
 from models.historial_inscripcion import HistorialInscripcion
 from models.respaldo_retiro import RespaldoRetiro
+from models.nota import Nota
 from models.usuario_rol import UsuarioRol
 from models.rol import Rol
 from passlib.context import CryptContext
@@ -29,7 +30,8 @@ from schemas.detalle_programa_alumno import (
     DetalleProgramaAlumnoHistoricoCreate, InscripcionEdicionItem, PaginatedInscripcionesResponse, AlumnoBasico,
     FormularioDescuentoUpdate, RetirarRequest, RetiroAdministrativoRequest, CarpetaFisicaRequest,
 )
-from schemas.confirmacion_dpa import RechazarBecaRequest
+from schemas.confirmacion_dpa import RechazarBecaRequest, ReactivarBecaRequest, AnularBecaRequest
+from schemas.enums import clasificar_nota
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
 from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica
@@ -205,6 +207,36 @@ def limpiar_control_descuento(id_detalle: int, id_tipo_descuento: int, db: Sessi
         ControlDocumentacion.id_requisito.in_(requisito_ids),
         ControlDocumentacion.origen == "beca",
     ).delete(synchronize_session=False)
+
+
+def perder_becas_por_modulo_reprobado(id_detalle_programa_modulo: int, modulo_orden: int, db: Session):
+    """Un módulo finaliza con nota insuficiente/abandono (SCRUM-9): el alumno
+    pierde la beca automáticamente, sin excepción. Antes esto era un cálculo
+    al vuelo solo en la matriz de pagos (routers/pagos/matriz.py), nunca
+    reflejado en el resto del sistema — ahora se persiste y queda en
+    historial_inscripcion para que Adm Contable pueda reactivarla a mano."""
+    notas = db.query(Nota).filter(Nota.id_detalle_programa_modulo == id_detalle_programa_modulo).all()
+    for nota in notas:
+        cal = clasificar_nota(float(nota.nota)).value
+        if cal not in ("insuficiente", "abandono"):
+            continue
+        detalle = db.query(DetalleProgramaAlumno).filter(
+            DetalleProgramaAlumno.id_detalle_programa_alumno == nota.id_detalle_programa_alumno
+        ).first()
+        if not detalle or not detalle.id_tipo_descuento:
+            continue
+        perdido = detalle.id_tipo_descuento
+        detalle.id_tipo_descuento_perdido = perdido
+        detalle.id_tipo_descuento = None
+        detalle.descuento_aplicado = 0.0
+        detalle.beca_confirmada = False
+        db.add(HistorialInscripcion(
+            id_detalle_origen=detalle.id_detalle_programa_alumno,
+            id_detalle_destino=detalle.id_detalle_programa_alumno,
+            tipo_movimiento="beca_perdida",
+            motivo=f"Reprobó el Módulo {modulo_orden} ({'Abandonó' if cal == 'abandono' else 'Insuficiente'})",
+            cambios={"id_tipo_descuento": perdido},
+        ))
 
 
 def _reconciliar_requisitos(id_detalle: int, id_modalidad_academica: int, id_tipo_descuento: int | None, db: Session):
@@ -1198,6 +1230,107 @@ def rechazar_beca(
         cambios={"accion": "rechazar", "ambito": "beca"},
         id_usuario=current_user.id_usuario,
     ))
+    db.commit()
+    db.refresh(detalle)
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(DetalleProgramaAlumno.id_detalle_programa_alumno == id)
+    ).first()
+
+
+@router.patch("/{id}/reactivar-beca", response_model=DetalleProgramaAlumnoResponse)
+def reactivar_beca(
+    id: int,
+    data: ReactivarBecaRequest,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("becas.reactivar")),
+):
+    """Admin Económico reactiva una beca perdida por reprobación (SCRUM-9):
+    discrecional, caso por caso, puede repetirse — vuelve a perderse sola si
+    reprueba otro módulo (perder_becas_por_modulo_reprobado no distingue si
+    ya fue reactivada antes)."""
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    if not detalle.id_tipo_descuento_perdido:
+        raise HTTPException(status_code=400, detail="Este alumno no tiene una beca perdida para reactivar")
+    if not data.motivo.strip():
+        raise HTTPException(status_code=400, detail="El motivo es obligatorio")
+    if not data.respaldo.strip():
+        raise HTTPException(status_code=400, detail="El comprobante es obligatorio")
+
+    tipo_desc = db.query(TipoDescuento).filter(
+        TipoDescuento.id_tipo_descuento == detalle.id_tipo_descuento_perdido
+    ).first()
+    if not tipo_desc or tipo_desc.estado != "activo":
+        raise HTTPException(status_code=400, detail="El tipo de descuento ya no está activo")
+
+    ruta_respaldo = guardar_documento_base64(data.respaldo, media_subdir="becas")
+
+    detalle.id_tipo_descuento = detalle.id_tipo_descuento_perdido
+    detalle.descuento_aplicado = float(tipo_desc.porcentaje)
+    detalle.id_tipo_descuento_perdido = None
+    detalle.beca_confirmada = True
+
+    historial = HistorialInscripcion(
+        id_detalle_origen=id, id_detalle_destino=id, id_solicitud=None,
+        tipo_movimiento="beca_reactivada", motivo=data.motivo,
+        cambios={"id_tipo_descuento": detalle.id_tipo_descuento},
+        id_usuario=current_user.id_usuario,
+    )
+    db.add(historial)
+    db.flush()
+    db.add(RespaldoRetiro(id_historial=historial.id_historial, ruta_archivo=ruta_respaldo))
+    db.commit()
+    db.refresh(detalle)
+    return _cargar_con_relations(
+        db.query(DetalleProgramaAlumno).filter(DetalleProgramaAlumno.id_detalle_programa_alumno == id)
+    ).first()
+
+
+@router.patch("/{id}/anular-beca", response_model=DetalleProgramaAlumnoResponse)
+def anular_beca(
+    id: int,
+    data: AnularBecaRequest,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("becas.anular")),
+):
+    """Anulación manual de la beca por abandono/falta grave (SCRUM-9): el
+    alumno sigue activo en el programa, solo pierde el descuento — distinto
+    de retirar-administrativo (retira la inscripción completa) y de
+    rechazar-beca (SCRUM-8, solo antes de confirmar la inscripción). Misma
+    mecánica que la pérdida automática por reprobación: queda guardada en
+    id_tipo_descuento_perdido para poder reactivarla después si corresponde."""
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == id
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+    if not detalle.id_tipo_descuento:
+        raise HTTPException(status_code=400, detail="Este alumno no tiene beca asignada")
+    if not data.motivo.strip():
+        raise HTTPException(status_code=400, detail="El motivo es obligatorio")
+    if not data.respaldo.strip():
+        raise HTTPException(status_code=400, detail="El comprobante es obligatorio")
+
+    ruta_respaldo = guardar_documento_base64(data.respaldo, media_subdir="becas")
+
+    perdido = detalle.id_tipo_descuento
+    detalle.id_tipo_descuento_perdido = perdido
+    detalle.id_tipo_descuento = None
+    detalle.descuento_aplicado = 0.0
+    detalle.beca_confirmada = False
+
+    historial = HistorialInscripcion(
+        id_detalle_origen=id, id_detalle_destino=id, id_solicitud=None,
+        tipo_movimiento="beca_anulada", motivo=data.motivo,
+        cambios={"id_tipo_descuento": perdido},
+        id_usuario=current_user.id_usuario,
+    )
+    db.add(historial)
+    db.flush()
+    db.add(RespaldoRetiro(id_historial=historial.id_historial, ruta_archivo=ruta_respaldo))
     db.commit()
     db.refresh(detalle)
     return _cargar_con_relations(
