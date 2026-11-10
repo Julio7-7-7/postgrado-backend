@@ -17,7 +17,7 @@ from models.programa_version_edicion import ProgramaVersionEdicion
 from models.disposicion_horas import DisposicionHoras
 from models.horario import Horario
 from routers.academicos.horarios import calcular_horas_cubiertas
-from routers.pagos.matriz import _estado_financiero
+from routers.pagos.matriz import _estado_financiero, congelar_precios_modulo_finalizado
 from schemas.detalle_programa_modulo import DetalleProgramaModuloCreate, DetalleProgramaModuloUpdate, DetalleProgramaModuloResponse, ReordenarRequest
 from schemas.detalle_programa_alumno import AlumnoBasico
 from schemas.lista_modulo_generada import (
@@ -26,6 +26,7 @@ from schemas.lista_modulo_generada import (
 from schemas.auth import UserResponse
 from schemas.enums import ESTADOS_CON_CALIFICACION
 from routers._edition_state import actualizar_estado_edicion
+from routers.inscripciones.detalle_alumno import perder_becas_por_modulo_reprobado
 from routers._utils import sumar_dias_habiles, nombre_usuario
 
 router = APIRouter(
@@ -150,6 +151,12 @@ def actualizar_estado_auto(detalle: DetalleProgramaModulo, db: Session) -> bool:
             )
             db.add(historial)
             actualizar_estado_edicion(detalle.id_programa_version_edicion, db)
+            # Congelar ANTES de aplicar la pérdida de beca: el módulo recién
+            # finalizado se cursó bajo el descuento vigente hasta ahora, no
+            # con el que le queda después de perderlo por reprobar este mismo
+            # módulo (SCRUM-9).
+            congelar_precios_modulo_finalizado(db, detalle)
+            perder_becas_por_modulo_reprobado(detalle.id_detalle_programa_modulo, detalle.orden, db)
             return True
 
     return False

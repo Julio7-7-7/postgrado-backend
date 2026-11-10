@@ -11,8 +11,8 @@ from models.persona import Persona
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.historial_inscripcion import HistorialInscripcion
+from models.historial_precio_cuota import HistorialPrecioCuota
 from models.modulo import Modulo
-from models.nota import Nota
 from models.orden_pago import OrdenPago
 from models.pago import Pago
 from models.programa import Programa
@@ -21,16 +21,12 @@ from models.programa_version_edicion import ProgramaVersionEdicion
 from models.transaccion_pago import TransaccionPago
 from models.usuario import Usuario
 from schemas.auth import UserResponse
-from schemas.enums import clasificar_nota
 
 router = APIRouter(
     prefix="/pagos",
     tags=["Pagos"],
     dependencies=[Depends(get_current_user)]
 )
-
-BECA_PERDIDA_CALIFICACIONES = {"insuficiente", "abandono"}
-
 
 def _descuento_porcentaje(detalle) -> float:
     return max(0.0, min(100.0, float(detalle.descuento_aplicado or 0)))
@@ -139,6 +135,50 @@ def _expecteds_cuotas(precio: float, factor: float, dpm_list: list) -> tuple[dic
     return expecteds, float(cuota * n)
 
 
+def congelar_precios_modulo_finalizado(db: Session, dpm: DetalleProgramaModulo):
+    """Al finalizar un módulo (SCRUM-9): congela para cada alumno inscrito el
+    monto esperado de esa cuota con el descuento vigente EN ESE MOMENTO. Una
+    vez congelada, _estado_financiero ya no la recalcula — si la beca del
+    alumno cambia después (pierde/anula/reactiva), lo ya cursado no se
+    repriced retroactivamente. Llamar ANTES de aplicar cualquier pérdida de
+    beca que dispare esta misma finalización (reprobación), para que el
+    módulo recién finalizado congele con el descuento que tenía hasta
+    cursarlo, no con el que le queda después de perderlo."""
+    from schemas.enums import ESTADOS_CON_CALIFICACION
+
+    edicion = dpm.programa_version_edicion
+    if not edicion:
+        return
+    precio = float(edicion.precio or 0)
+    n_modulos = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion == dpm.id_programa_version_edicion
+    ).count()
+    if n_modulos == 0:
+        return
+
+    alumnos = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion == dpm.id_programa_version_edicion,
+        DetalleProgramaAlumno.estado.in_(ESTADOS_CON_CALIFICACION),
+    ).all()
+    for detalle in alumnos:
+        existente = db.query(HistorialPrecioCuota).filter(
+            HistorialPrecioCuota.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno,
+            HistorialPrecioCuota.id_detalle_programa_modulo == dpm.id_detalle_programa_modulo,
+        ).first()
+        if existente:
+            continue
+        desc = _descuento_porcentaje(detalle) if detalle.id_tipo_descuento else 0.0
+        factor = 1 - desc / 100.0
+        monto = _round_entero(precio * factor / n_modulos)
+        db.add(HistorialPrecioCuota(
+            id_detalle_programa_alumno=detalle.id_detalle_programa_alumno,
+            id_detalle_programa_modulo=dpm.id_detalle_programa_modulo,
+            precio_base=precio,
+            descuento_aplicado=desc,
+            monto_esperado=float(monto),
+        ))
+
+
 def _cargar_movimientos(db: Session, dpa_ids: list[int]) -> list[tuple[Pago, TransaccionPago]]:
     """Pares (fila de pago, transacción) para los DPAs dados."""
     if not dpa_ids:
@@ -150,18 +190,6 @@ def _cargar_movimientos(db: Session, dpa_ids: list[int]) -> list[tuple[Pago, Tra
         .all()
     )
     return [(p, t) for p, t in filas]
-
-
-def _notas_batch(db: Session, dpa_ids: list[int]) -> dict[int, list]:
-    """Notas de varios alumnos en una sola consulta, agrupadas por DPA —
-    para no pagar una consulta por alumno cuando se recorre una edición
-    entera (ver resumen_ediciones)."""
-    if not dpa_ids:
-        return {}
-    resultado: dict[int, list] = {}
-    for n in db.query(Nota).filter(Nota.id_detalle_programa_alumno.in_(dpa_ids)).all():
-        resultado.setdefault(n.id_detalle_programa_alumno, []).append(n)
-    return resultado
 
 
 def _origenes_transitivos_batch(db: Session, dpa_ids: list[int]) -> dict[int, list[int]]:
@@ -219,18 +247,33 @@ def _movimientos_batch(db: Session, dpa_ids: list[int]) -> dict[int, list[tuple[
     return resultado
 
 
+def _congelados_batch(db: Session, dpa_ids: list[int]) -> dict[int, dict[int, float]]:
+    """Versión por lote de los precios congelados (ver
+    congelar_precios_modulo_finalizado): una sola consulta para todos los
+    DPAs dados, agrupada por DPA y luego por módulo."""
+    if not dpa_ids:
+        return {}
+    resultado: dict[int, dict[int, float]] = {}
+    filas = db.query(HistorialPrecioCuota).filter(
+        HistorialPrecioCuota.id_detalle_programa_alumno.in_(dpa_ids)
+    ).all()
+    for f in filas:
+        resultado.setdefault(f.id_detalle_programa_alumno, {})[f.id_detalle_programa_modulo] = float(f.monto_esperado)
+    return resultado
+
+
 class _PrefetchFinanciero:
-    """Datos de notas/migraciones/pagos de TODOS los alumnos de una edición,
-    cargados por lote (ver _notas_batch/_origenes_transitivos_batch/
-    _movimientos_batch) — se le pasa a _estado_financiero() para que no
-    repita una consulta por alumno. Mismo resultado que sin prefetch, solo
-    cambia de dónde sale el dato."""
+    """Datos de migraciones/pagos de TODOS los alumnos de una edición,
+    cargados por lote (ver _origenes_transitivos_batch/_movimientos_batch) —
+    se le pasa a _estado_financiero() para que no repita una consulta por
+    alumno. Mismo resultado que sin prefetch, solo cambia de dónde sale el
+    dato."""
 
     def __init__(self, db: Session, dpa_ids: list[int]):
-        self.notas = _notas_batch(db, dpa_ids)
         self.origenes = _origenes_transitivos_batch(db, dpa_ids)
         todos_origenes = {o for lst in self.origenes.values() for o in lst}
         self.movimientos = _movimientos_batch(db, list(set(dpa_ids) | todos_origenes))
+        self.congelados = _congelados_batch(db, dpa_ids)
 
         if todos_origenes:
             origin_dpas = db.query(DetalleProgramaAlumno).filter(
@@ -269,34 +312,26 @@ def _estado_financiero(
     `prefetch` (ver _PrefetchFinanciero), usa datos ya cargados por lote
     para toda la edición — mismo resultado, usado por resumen_ediciones()
     para no pagar una consulta por alumno al recorrer todas las ediciones."""
-    dpm_por_id = {d.id_detalle_programa_modulo: d for d in dpm_list}
     dpm_dest_por_id_modulo = {d.id_modulo: d for d in dpm_list}
     dpm_dest_por_orden = {d.orden: d for d in dpm_list}
 
     beca_activa = bool(detalle.id_tipo_descuento)
-    beca_motivo = None
+    beca_motivo = "Beca perdida o anulada — reactivable por Adm Económico" if detalle.id_tipo_descuento_perdido else None
     beca_tipo = detalle.tipo_descuento.nombre if detalle.tipo_descuento else None
-    if prefetch is not None:
-        notas = prefetch.notas.get(detalle.id_detalle_programa_alumno, [])
-    else:
-        notas = db.query(Nota).filter(
-            Nota.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno
-        ).all()
-    for n in notas:
-        dpm = dpm_por_id.get(n.id_detalle_programa_modulo)
-        if dpm and dpm.estado == "finalizado":
-            cal = clasificar_nota(float(n.nota)).value
-            if cal in BECA_PERDIDA_CALIFICACIONES:
-                beca_activa = False
-                beca_motivo = (
-                    f"{'Reprobó' if cal == 'insuficiente' else 'Abandonó'} el Módulo {dpm.orden}"
-                    f" — todas las cuotas pasan a precio pleno"
-                )
-                break
 
     desc = _descuento_porcentaje(detalle)
     factor = (1 - desc / 100.0) if beca_activa else 1.0
     expecteds, total_esperado_cuotas = _expecteds_cuotas(precio, factor, dpm_list)
+
+    if prefetch is not None:
+        congelados = prefetch.congelados.get(detalle.id_detalle_programa_alumno, {})
+    else:
+        congelados = _congelados_batch(db, [detalle.id_detalle_programa_alumno]).get(detalle.id_detalle_programa_alumno, {})
+    if congelados:
+        for id_dpm, monto in congelados.items():
+            if id_dpm in expecteds:
+                expecteds[id_dpm] = monto
+        total_esperado_cuotas = sum(expecteds.values())
 
     if prefetch is not None:
         origen_ids = prefetch.origenes.get(detalle.id_detalle_programa_alumno, [])
@@ -421,6 +456,7 @@ def _estado_financiero(
         "beca_activa": beca_activa,
         "beca_motivo": beca_motivo,
         "beca_tipo": beca_tipo,
+        "tiene_beca_perdida": bool(detalle.id_tipo_descuento_perdido),
         "total_pagado": round(total_pagado, 2),
     }
 
@@ -544,6 +580,7 @@ def _serializar_fila(
         "beca_activa": est["beca_activa"],
         "beca_motivo": est["beca_motivo"],
         "beca_tipo": est["beca_tipo"],
+        "tiene_beca_perdida": est["tiene_beca_perdida"],
         "matricula": {
             "esperado": est["matricula_esperado"],
             "pagado": round(est["matricula_pagado"], 2),
@@ -999,6 +1036,7 @@ def transcript_pagos(
             "beca_activa": est["beca_activa"],
             "beca_motivo": est["beca_motivo"],
             "beca_tipo": est["beca_tipo"],
+            "tiene_beca_perdida": est["tiene_beca_perdida"],
             "descuento_aplicado": _descuento_porcentaje(detalle),
         }
 

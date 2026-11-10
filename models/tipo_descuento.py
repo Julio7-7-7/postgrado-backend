@@ -22,4 +22,8 @@ class TipoDescuento(Base):
 
     modalidades = relationship("ModalidadAcademica", secondary="modalidad_tipo_descuento", back_populates="tipos_descuento")
     requisitos = relationship("Requisito", secondary="tipo_descuento_requisito", back_populates="tipos_descuento")
-    detalles_alumno = relationship("DetalleProgramaAlumno", back_populates="tipo_descuento")
+    detalles_alumno = relationship(
+        "DetalleProgramaAlumno",
+        foreign_keys="[DetalleProgramaAlumno.id_tipo_descuento]",
+        back_populates="tipo_descuento",
+    )
