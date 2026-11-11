@@ -700,6 +700,8 @@ def notas_por_modulo(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("notas.ver"))
 ):
+    if current_user.profile_type == "alumno":
+        raise HTTPException(status_code=403, detail="No autorizado")
     if _es_docente(current_user):
         if not current_user.id_profile or not _tiene_contratacion(db, id_dpm, current_user.id_profile):
             raise HTTPException(
@@ -831,6 +833,8 @@ def exportar_asistencia(
     — no es tracking digital, el sistema no tiene ese concepto. Misma
     autorización que GET /por-modulo/{id_dpm}: un docente solo puede exportar
     el roster de un módulo que efectivamente dicta."""
+    if current_user.profile_type == "alumno":
+        raise HTTPException(status_code=403, detail="No autorizado")
     if _es_docente(current_user):
         if not current_user.id_profile or not _tiene_contratacion(db, id_dpm, current_user.id_profile):
             raise HTTPException(status_code=403, detail="El módulo no está asignado a este docente")
