@@ -36,7 +36,7 @@ from schemas.enums import clasificar_nota, ESTADOS_CON_CALIFICACION
 from routers.pagos.matriz import _estado_financiero
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
-from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica
+from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica, nombres_usuarios_batch
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -1388,6 +1388,42 @@ def anular_beca(
     ).first()
 
 
+@router.get("/{id}/historial-beca")
+def historial_beca(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+):
+    """Historial de pérdida/anulación/reactivación de beca de UNA inscripción
+    puntual, con el respaldo de anulación/reactivación si lo tiene — pensado
+    para la vista de pagos (Adm Contable tiene pagos.ver pero no alumnos.ver,
+    así que no puede usar /historial-movimientos/{id_alumno})."""
+    movimientos = db.query(HistorialInscripcion).filter(
+        (HistorialInscripcion.id_detalle_origen == id) | (HistorialInscripcion.id_detalle_destino == id),
+        HistorialInscripcion.tipo_movimiento.in_(("beca_perdida", "beca_anulada", "beca_reactivada")),
+    ).order_by(HistorialInscripcion.created_at.desc()).all()
+
+    usuario_map = nombres_usuarios_batch(db, {m.id_usuario for m in movimientos if m.id_usuario})
+
+    ids_con_respaldo = [m.id_historial for m in movimientos if m.tipo_movimiento in ("beca_anulada", "beca_reactivada")]
+    respaldos = db.query(RespaldoRetiro).filter(
+        RespaldoRetiro.id_historial.in_(ids_con_respaldo)
+    ).all() if ids_con_respaldo else []
+    respaldo_map = {r.id_historial: r.ruta_archivo for r in respaldos}
+
+    return [
+        {
+            "id_historial": m.id_historial,
+            "tipo_movimiento": m.tipo_movimiento,
+            "motivo": m.motivo,
+            "usuario": usuario_map.get(m.id_usuario),
+            "comprobante_url": respaldo_map.get(m.id_historial),
+            "fecha": str(m.created_at),
+        }
+        for m in movimientos
+    ]
+
+
 @router.get("/historial-movimientos/{id_alumno}")
 def historial_movimientos(
     id_alumno: int,
@@ -1429,16 +1465,15 @@ def historial_movimientos(
             "modulo_inicio": i.modulo_inicio,
         }
 
-    usuario_ids = {m.id_usuario for m in movimientos if m.id_usuario}
-    usuarios = db.query(Usuario.id_usuario, Usuario.email).filter(
-        Usuario.id_usuario.in_(usuario_ids)
-    ).all() if usuario_ids else []
-    usuario_map = {u.id_usuario: u.email for u in usuarios}
+    usuario_map = nombres_usuarios_batch(db, {m.id_usuario for m in movimientos if m.id_usuario})
 
-    retiro_ids = [m.id_historial for m in movimientos if m.tipo_movimiento == "retiro"]
+    ids_con_respaldo = [
+        m.id_historial for m in movimientos
+        if m.tipo_movimiento in ("retiro", "beca_anulada", "beca_reactivada")
+    ]
     respaldos = db.query(RespaldoRetiro).filter(
-        RespaldoRetiro.id_historial.in_(retiro_ids)
-    ).all() if retiro_ids else []
+        RespaldoRetiro.id_historial.in_(ids_con_respaldo)
+    ).all() if ids_con_respaldo else []
     respaldo_map = {r.id_historial: r.ruta_archivo for r in respaldos}
 
     historial_data = []
