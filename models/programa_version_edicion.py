@@ -24,6 +24,7 @@ class ProgramaVersionEdicion(Base):
     id_disposicion_horas = Column(Integer, ForeignKey("disposicion_horas.id_disposicion_horas"), nullable=True)
     id_plazo_calificacion = Column(Integer, ForeignKey("plazo_calificacion.id_plazo_calificacion"), nullable=True)
     id_plazo_entrega_fisica = Column(Integer, ForeignKey("plazo_entrega_fisica.id_plazo_entrega_fisica"), nullable=True)
+    id_plazo_pago_modulo = Column(Integer, ForeignKey("plazo_pago_modulo.id_plazo_pago_modulo"), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 
@@ -34,6 +35,7 @@ class ProgramaVersionEdicion(Base):
     disposicion_horas = relationship("DisposicionHoras")
     plazo_calificacion = relationship("PlazoCalificacion")
     plazo_entrega_fisica = relationship("PlazoEntregaFisica")
+    plazo_pago_modulo = relationship("PlazoPagoModulo")
 
     @property
     def gestion(self):

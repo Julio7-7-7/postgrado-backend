@@ -700,6 +700,8 @@ def notas_por_modulo(
     db: Session = Depends(get_db),
     current_user: UserResponse = Depends(require_permiso("notas.ver"))
 ):
+    if current_user.profile_type == "alumno":
+        raise HTTPException(status_code=403, detail="No autorizado")
     if _es_docente(current_user):
         if not current_user.id_profile or not _tiene_contratacion(db, id_dpm, current_user.id_profile):
             raise HTTPException(
@@ -831,6 +833,8 @@ def exportar_asistencia(
     — no es tracking digital, el sistema no tiene ese concepto. Misma
     autorización que GET /por-modulo/{id_dpm}: un docente solo puede exportar
     el roster de un módulo que efectivamente dicta."""
+    if current_user.profile_type == "alumno":
+        raise HTTPException(status_code=403, detail="No autorizado")
     if _es_docente(current_user):
         if not current_user.id_profile or not _tiene_contratacion(db, id_dpm, current_user.id_profile):
             raise HTTPException(status_code=403, detail="El módulo no está asignado a este docente")
@@ -878,8 +882,12 @@ def exportar_asistencia(
 def transcript_alumno(
     id_alumno: int,
     db: Session = Depends(get_db),
-    current_user: UserResponse = Depends(require_permiso("alumnos.ver")),
+    current_user: UserResponse = Depends(get_current_user),
 ):
+    es_el_alumno = current_user.profile_type == "alumno" and current_user.id_profile == id_alumno
+    if not es_el_alumno and not any(p.codigo == "alumnos.ver" for p in current_user.permisos):
+        raise HTTPException(status_code=403, detail="No tenés permiso para ver este transcript")
+
     alumno = db.query(Alumno).filter(Alumno.id_alumno == id_alumno).first()
     if not alumno:
         raise HTTPException(status_code=404, detail="Alumno no encontrado")

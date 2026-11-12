@@ -16,11 +16,11 @@ from models.requisito import Requisito
 from models.tipo_descuento_requisito import TipoDescuentoRequisito
 from models.programa_version_edicion import ProgramaVersionEdicion
 from models.transaccion_pago import TransaccionPago
-from routers.pagos.matriz import _plan_exacto, _serializar_orden, _contextos_ordenes_batch
+from routers.pagos.matriz import _plan_exacto, _serializar_orden, _contextos_ordenes_batch, _round_entero, _estado_financiero
 from routers.pagos.transacciones import _serializar_transaccion
 from routers._utils import es_alumno_actual, guardar_documento_base64
 from schemas.auth import UserResponse
-from schemas.orden_pago import OrdenPagoBaja, OrdenPagoEmitir, OrdenPagoPagar, OrdenPagoResponse
+from schemas.orden_pago import OrdenPagoBaja, OrdenPagoEmitir, OrdenPagoPagar, OrdenPagoResponse, OrdenPagoTutoria
 from schemas.transaccion_pago import TransaccionPagoResponse
 
 router = APIRouter(
@@ -191,6 +191,97 @@ def emitir_orden(data: OrdenPagoEmitir, db: Session = Depends(get_db), current_u
         fecha_emision=data.fecha_emision or date.today(),
         monto_total=monto_total,
         items=_items_desde_plan(plan),
+        estado="emitida",
+        creado_por_id_usuario=current_user.id_usuario,
+    )
+    db.add(orden)
+    db.flush()
+    db.commit()
+    db.refresh(orden)
+    return _serializar_orden(db, orden)
+
+
+@router.post("/tutoria", status_code=201, response_model=OrdenPagoResponse)
+def emitir_orden_tutoria(
+    data: OrdenPagoTutoria,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("pagos.registrar")),
+):
+    """Activación manual de un cargo de tutoría (SCRUM-11): precio completo
+    del módulo, sin descuento — es la sanción por impago, no debe heredar la
+    beca que justamente se perdió. No pasa por _plan_exacto (esa función es
+    de cuotas/matrícula pendientes, no de un cargo aparte) ni necesita
+    congelamiento tipo HistorialPrecioCuota: se calcula una sola vez acá y
+    el monto queda fijo en Pago.monto desde ese momento."""
+    detalle = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_detalle_programa_alumno == data.id_detalle_programa_alumno
+    ).first()
+    if not detalle:
+        raise HTTPException(status_code=404, detail="Inscripción no encontrada")
+
+    dpm = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == data.id_detalle_programa_modulo
+    ).first()
+    if not dpm or dpm.id_programa_version_edicion != detalle.id_programa_version_edicion:
+        raise HTTPException(status_code=400, detail="El módulo no pertenece a la edición del alumno")
+
+    edicion = db.query(ProgramaVersionEdicion).filter(
+        ProgramaVersionEdicion.id_programa_version_edicion == detalle.id_programa_version_edicion
+    ).first()
+    n_modulos = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
+    ).count()
+    if not edicion or n_modulos == 0:
+        raise HTTPException(status_code=400, detail="La edición no tiene módulos o precio configurado")
+
+    if not detalle.id_tipo_descuento_perdido:
+        # Tutoría es específicamente "pagar sin el descuento que se perdió"
+        # (SCRUM-11) — sin una beca efectivamente perdida no tiene sentido:
+        # un alumno sin beca ya paga precio pleno en su cuota normal, y un
+        # alumno con beca ACTIVA simplemente todavía no venció su plazo
+        # (caso normal de todos los días, no corresponde sancionarlo).
+        raise HTTPException(
+            status_code=400,
+            detail="Este alumno no tiene una beca perdida por impago — no corresponde cobrar tutoría.",
+        )
+
+    dpm_list = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
+    ).order_by(DetalleProgramaModulo.orden).all()
+    est = _estado_financiero(db, detalle, dpm_list, float(edicion.precio or 0), float(edicion.matricula or 0))
+    pagado = est["pagado_por_dpm"].get(dpm.id_detalle_programa_modulo, 0.0)
+    esperado = est["expecteds"].get(dpm.id_detalle_programa_modulo, 0.0)
+    if pagado >= esperado - 0.005:
+        raise HTTPException(
+            status_code=400,
+            detail="Este módulo ya tiene la cuota pagada — no corresponde cobrar tutoría.",
+        )
+
+    activa = db.query(OrdenPago).filter(
+        OrdenPago.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno,
+        OrdenPago.estado == "emitida",
+    ).first()
+    if activa:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El alumno ya tiene una orden emitida sin cobrar ({activa.numero})",
+        )
+
+    monto = _round_entero(float(edicion.precio or 0) / n_modulos)
+    nombre_modulo = dpm.modulo.nombre_modulo if dpm.modulo else f"Módulo {dpm.orden}"
+    item = {
+        "tipo": "tutoria",
+        "id_detalle_programa_modulo": dpm.id_detalle_programa_modulo,
+        "concepto": f"Tutoría Módulo {dpm.orden} ({nombre_modulo}) — {data.motivo.strip()}",
+        "monto": float(monto),
+    }
+
+    orden = OrdenPago(
+        numero=_generar_numero(db),
+        id_detalle_programa_alumno=detalle.id_detalle_programa_alumno,
+        fecha_emision=data.fecha_emision or date.today(),
+        monto_total=float(monto),
+        items=[item],
         estado="emitida",
         creado_por_id_usuario=current_user.id_usuario,
     )
@@ -391,6 +482,7 @@ def pagar_orden(
                 id_detalle_programa_modulo=item.get("id_detalle_programa_modulo"),
                 monto=round(float(item["monto"]), 2),
                 concepto=item["concepto"],
+                tipo_concepto=item.get("tipo") or "cuota",
             ))
 
         orden.estado = "pagada"

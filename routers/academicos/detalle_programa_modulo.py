@@ -26,7 +26,7 @@ from schemas.lista_modulo_generada import (
 from schemas.auth import UserResponse
 from schemas.enums import ESTADOS_CON_CALIFICACION
 from routers._edition_state import actualizar_estado_edicion
-from routers.inscripciones.detalle_alumno import perder_becas_por_modulo_reprobado
+from routers.inscripciones.detalle_alumno import perder_becas_por_modulo_reprobado, perder_becas_por_modulo_impago
 from routers._utils import sumar_dias_habiles, nombre_usuario
 
 router = APIRouter(
@@ -129,6 +129,25 @@ def actualizar_estado_auto(detalle: DetalleProgramaModulo, db: Session) -> bool:
         actualizar_estado_edicion(detalle.id_programa_version_edicion, db)
         return True
 
+    impago_procesado = False
+    if detalle.estado == "en_curso" and detalle.fecha_inicio:
+        # Plazo de pago de la cuota del módulo (SCRUM-11), independiente del
+        # plazo de calificación de abajo — no cambia detalle.estado, solo
+        # dispara la pérdida de beca por impago. Sin fallback por defecto: si
+        # la edición no ancló este plazo, no se aplica ninguna consecuencia.
+        plazo_pago = detalle.programa_version_edicion.plazo_pago_modulo
+        if plazo_pago:
+            fecha_limite_pago = sumar_dias_habiles(detalle.fecha_inicio, plazo_pago.dias_habiles_plazo)
+            if hoy > fecha_limite_pago:
+                # Devuelve True aunque ningún alumno haya perdido la beca en
+                # esta corrida puntual (ya la tenía perdida, o no tiene beca):
+                # los callers de esta función (listar()/obtener()) solo hacen
+                # commit() si el retorno es True, y sin esto las mutaciones
+                # quedarían pendientes en la sesión y se descartarían sin
+                # persistir (bug real encontrado por QA, SCRUM-11 Ronda 1).
+                perder_becas_por_modulo_impago(detalle.id_detalle_programa_modulo, detalle.orden, db)
+                impago_procesado = True
+
     if detalle.estado == "en_curso" and detalle.fecha_fin:
         # El plazo queda anclado en la edición al crearla (nunca se
         # recalcula si la norma cambia después, ver models/plazo_calificacion.py).
@@ -159,7 +178,7 @@ def actualizar_estado_auto(detalle: DetalleProgramaModulo, db: Session) -> bool:
             perder_becas_por_modulo_reprobado(detalle.id_detalle_programa_modulo, detalle.orden, db)
             return True
 
-    return False
+    return impago_procesado
 
 @router.post("/", response_model=DetalleProgramaModuloResponse, status_code=201)
 def crear(data: DetalleProgramaModuloCreate, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("programacion_modulo.crear"))):

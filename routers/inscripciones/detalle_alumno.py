@@ -5,6 +5,7 @@ import math
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.detalle_programa_alumno import DetalleProgramaAlumno
+from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.modalidad_academica import ModalidadAcademica
 from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
@@ -31,10 +32,11 @@ from schemas.detalle_programa_alumno import (
     FormularioDescuentoUpdate, RetirarRequest, RetiroAdministrativoRequest, CarpetaFisicaRequest,
 )
 from schemas.confirmacion_dpa import RechazarBecaRequest, ReactivarBecaRequest, AnularBecaRequest
-from schemas.enums import clasificar_nota
+from schemas.enums import clasificar_nota, ESTADOS_CON_CALIFICACION
+from routers.pagos.matriz import _estado_financiero
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
-from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica
+from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica, nombres_usuarios_batch
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
@@ -235,6 +237,54 @@ def perder_becas_por_modulo_reprobado(id_detalle_programa_modulo: int, modulo_or
             id_detalle_destino=detalle.id_detalle_programa_alumno,
             tipo_movimiento="beca_perdida",
             motivo=f"Reprobó el Módulo {modulo_orden} ({'Abandonó' if cal == 'abandono' else 'Insuficiente'})",
+            cambios={"id_tipo_descuento": perdido},
+        ))
+
+
+def perder_becas_por_modulo_impago(id_detalle_programa_modulo: int, modulo_orden: int, db: Session):
+    """Venció el plazo de pago del módulo (SCRUM-11) y el alumno no pagó la
+    cuota: pierde la beca con el mismo mecanismo que
+    perder_becas_por_modulo_reprobado (SCRUM-9), motivo distinto. No bloquea
+    la calificación ni fuerza nada en el módulo — el alumno queda disponible
+    en /solicitud/candidatos-migracion igual que cualquier DPA con nota
+    faltante, sin cambios en esa consulta."""
+    dpm = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == id_detalle_programa_modulo
+    ).first()
+    if not dpm:
+        return
+    edicion = dpm.programa_version_edicion
+    if not edicion:
+        return
+    dpm_list = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion == dpm.id_programa_version_edicion
+    ).all()
+    alumnos = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion == dpm.id_programa_version_edicion,
+        DetalleProgramaAlumno.estado.in_(ESTADOS_CON_CALIFICACION),
+    ).all()
+    for detalle in alumnos:
+        if not detalle.id_tipo_descuento:
+            continue  # sin beca activa, nada que perder
+
+        est = _estado_financiero(
+            db, detalle, dpm_list, float(edicion.precio or 0), float(edicion.matricula or 0)
+        )
+        pagado = est["pagado_por_dpm"].get(id_detalle_programa_modulo, 0.0)
+        esperado = est["expecteds"].get(id_detalle_programa_modulo, 0.0)
+        if pagado >= esperado - 0.005:
+            continue  # ya pagó, sin consecuencia
+
+        perdido = detalle.id_tipo_descuento
+        detalle.id_tipo_descuento_perdido = perdido
+        detalle.id_tipo_descuento = None
+        detalle.descuento_aplicado = 0.0
+        detalle.beca_confirmada = False
+        db.add(HistorialInscripcion(
+            id_detalle_origen=detalle.id_detalle_programa_alumno,
+            id_detalle_destino=detalle.id_detalle_programa_alumno,
+            tipo_movimiento="beca_perdida",
+            motivo=f"No pagó el Módulo {modulo_orden} dentro del plazo",
             cambios={"id_tipo_descuento": perdido},
         ))
 
@@ -1338,6 +1388,42 @@ def anular_beca(
     ).first()
 
 
+@router.get("/{id}/historial-beca")
+def historial_beca(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: UserResponse = Depends(require_permiso("pagos.ver")),
+):
+    """Historial de pérdida/anulación/reactivación de beca de UNA inscripción
+    puntual, con el respaldo de anulación/reactivación si lo tiene — pensado
+    para la vista de pagos (Adm Contable tiene pagos.ver pero no alumnos.ver,
+    así que no puede usar /historial-movimientos/{id_alumno})."""
+    movimientos = db.query(HistorialInscripcion).filter(
+        (HistorialInscripcion.id_detalle_origen == id) | (HistorialInscripcion.id_detalle_destino == id),
+        HistorialInscripcion.tipo_movimiento.in_(("beca_perdida", "beca_anulada", "beca_reactivada")),
+    ).order_by(HistorialInscripcion.created_at.desc()).all()
+
+    usuario_map = nombres_usuarios_batch(db, {m.id_usuario for m in movimientos if m.id_usuario})
+
+    ids_con_respaldo = [m.id_historial for m in movimientos if m.tipo_movimiento in ("beca_anulada", "beca_reactivada")]
+    respaldos = db.query(RespaldoRetiro).filter(
+        RespaldoRetiro.id_historial.in_(ids_con_respaldo)
+    ).all() if ids_con_respaldo else []
+    respaldo_map = {r.id_historial: r.ruta_archivo for r in respaldos}
+
+    return [
+        {
+            "id_historial": m.id_historial,
+            "tipo_movimiento": m.tipo_movimiento,
+            "motivo": m.motivo,
+            "usuario": usuario_map.get(m.id_usuario),
+            "comprobante_url": respaldo_map.get(m.id_historial),
+            "fecha": str(m.created_at),
+        }
+        for m in movimientos
+    ]
+
+
 @router.get("/historial-movimientos/{id_alumno}")
 def historial_movimientos(
     id_alumno: int,
@@ -1379,16 +1465,15 @@ def historial_movimientos(
             "modulo_inicio": i.modulo_inicio,
         }
 
-    usuario_ids = {m.id_usuario for m in movimientos if m.id_usuario}
-    usuarios = db.query(Usuario.id_usuario, Usuario.email).filter(
-        Usuario.id_usuario.in_(usuario_ids)
-    ).all() if usuario_ids else []
-    usuario_map = {u.id_usuario: u.email for u in usuarios}
+    usuario_map = nombres_usuarios_batch(db, {m.id_usuario for m in movimientos if m.id_usuario})
 
-    retiro_ids = [m.id_historial for m in movimientos if m.tipo_movimiento == "retiro"]
+    ids_con_respaldo = [
+        m.id_historial for m in movimientos
+        if m.tipo_movimiento in ("retiro", "beca_anulada", "beca_reactivada")
+    ]
     respaldos = db.query(RespaldoRetiro).filter(
-        RespaldoRetiro.id_historial.in_(retiro_ids)
-    ).all() if retiro_ids else []
+        RespaldoRetiro.id_historial.in_(ids_con_respaldo)
+    ).all() if ids_con_respaldo else []
     respaldo_map = {r.id_historial: r.ruta_archivo for r in respaldos}
 
     historial_data = []
