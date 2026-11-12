@@ -234,6 +234,17 @@ def emitir_orden_tutoria(
     if not edicion or n_modulos == 0:
         raise HTTPException(status_code=400, detail="La edición no tiene módulos o precio configurado")
 
+    if not detalle.id_tipo_descuento_perdido:
+        # Tutoría es específicamente "pagar sin el descuento que se perdió"
+        # (SCRUM-11) — sin una beca efectivamente perdida no tiene sentido:
+        # un alumno sin beca ya paga precio pleno en su cuota normal, y un
+        # alumno con beca ACTIVA simplemente todavía no venció su plazo
+        # (caso normal de todos los días, no corresponde sancionarlo).
+        raise HTTPException(
+            status_code=400,
+            detail="Este alumno no tiene una beca perdida por impago — no corresponde cobrar tutoría.",
+        )
+
     dpm_list = db.query(DetalleProgramaModulo).filter(
         DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
     ).order_by(DetalleProgramaModulo.orden).all()
