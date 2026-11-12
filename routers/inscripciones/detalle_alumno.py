@@ -6,6 +6,7 @@ from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.detalle_programa_modulo import DetalleProgramaModulo
+from models.orden_pago import OrdenPago
 from models.modalidad_academica import ModalidadAcademica
 from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
@@ -1114,7 +1115,10 @@ def retirar_administrativo(
     """Retiro administrativo (adm_director): a diferencia del autoservicio, valida su
     propio set de estados (no TRANSICIONES_ESTADO — ese dict no permite finalizado->retirado),
     anula la beca y rechaza la documentación pendiente/entregada en la misma transacción.
-    No hay redistribución de cupo/deuda: eso es SCRUM-10, fuera de alcance acá."""
+    También anula automáticamente cualquier orden de pago emitida y no cobrada que tuviera
+    (no debería quedar una orden viva esperando cobro de alguien que ya no está). La
+    redistribución de su deuda entre los alumnos activos restantes es manual, aparte
+    (SCRUM-10, POST /redistribucion-deuda/)."""
     detalle = db.query(DetalleProgramaAlumno).filter(
         DetalleProgramaAlumno.id_detalle_programa_alumno == id
     ).first()
@@ -1139,6 +1143,16 @@ def retirar_administrativo(
         ControlDocumentacion.id_detalle_programa_alumno == id,
         ControlDocumentacion.estado.in_(["pendiente", "entregado"]),
     ).update({"estado": "rechazado"}, synchronize_session=False)
+
+    orden_viva = db.query(OrdenPago).filter(
+        OrdenPago.id_detalle_programa_alumno == id,
+        OrdenPago.estado == "emitida",
+    ).first()
+    if orden_viva:
+        orden_viva.estado = "anulada"
+        orden_viva.motivo_anulacion = "Anulada automáticamente por retiro administrativo"
+        orden_viva.anulado_por_id_usuario = current_user.id_usuario
+        orden_viva.anulado_fecha = datetime.utcnow()
 
     historial = _registrar_retiro(db, id, data.motivo, current_user.id_usuario)
     db.flush()
