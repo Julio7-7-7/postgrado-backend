@@ -19,7 +19,7 @@ from routers.docentes import (
     contrataciones, documentos_control, tipo_programa_requisito,
 )
 from routers.notas import calificaciones, informes, certificados
-from routers.pagos import matriz, transacciones, ordenes
+from routers.pagos import matriz, transacciones, ordenes, redistribucion
 from routers.reportes import reportes
 from routers.sistema import backups
 from routers import dashboard, media
@@ -69,6 +69,7 @@ all_routers = [
     certificados.router,
     # Pagos
     matriz.router,
+    redistribucion.router,
     transacciones.router,
     ordenes.router,
     # Reportes

@@ -81,6 +81,7 @@ def seed():
         "becas.reactivar", "becas.anular",
 
         "pagos.ver", "pagos.registrar", "pagos.anular",
+        "deuda.redistribuir",
 
         "tipos_programa.ver", "tipos_programa.crear", "tipos_programa.editar",
         "disposicion_horas.ver", "disposicion_horas.crear",
@@ -185,6 +186,7 @@ def seed():
             "documentos.revisar", "documentos.aprobar_beca",
             "becas.reactivar", "becas.anular",
             "plazo_pago_modulo.ver", "plazo_pago_modulo.crear",
+            "deuda.redistribuir",
             # Informe Económico/Pagos leen Programa/Versión/Edición/Tipo de
             # Descuento/Carrera como referencia (selects, columnas), pero
             # "Gestionar" esos catálogos no es de Adm Contable en la tabla de
@@ -690,6 +692,7 @@ def _descripcion_permiso(codigo: str) -> str:
         "documentos.aprobar_beca": "Aprobar o rechazar documentos de beca",
         "becas.reactivar": "Reactivar una beca perdida por reprobación de módulo (SCRUM-9)",
         "becas.anular": "Anular manualmente la beca de un alumno sin retirarlo del programa (SCRUM-9)",
+        "deuda.redistribuir": "Redistribuir la deuda de alumnos retirados entre los activos de la edición (SCRUM-10)",
         "pagos.ver": "Ver registro de pagos",
         "pagos.registrar": "Registrar pagos",
         "pagos.anular": "Anular transacciones de pago (dar de baja)",
