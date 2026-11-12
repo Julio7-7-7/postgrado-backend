@@ -8,5 +8,6 @@ class PagoItemResponse(BaseModel):
     id_detalle_programa_modulo: int | None
     monto: Decimal
     concepto: str
+    tipo_concepto: str
 
     model_config = ConfigDict(from_attributes=True)

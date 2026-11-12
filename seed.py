@@ -87,6 +87,7 @@ def seed():
         "escala_calificacion.ver", "escala_calificacion.crear",
         "plazo_calificacion.ver", "plazo_calificacion.crear",
         "plazo_entrega_fisica.ver", "plazo_entrega_fisica.crear",
+        "plazo_pago_modulo.ver", "plazo_pago_modulo.crear",
         "modalidades_academicas.ver", "modalidades_academicas.crear", "modalidades_academicas.editar",
         "carreras.ver", "carreras.crear", "carreras.editar",
         "requisitos.ver", "requisitos.crear", "requisitos.editar", "requisitos.eliminar",
@@ -140,6 +141,7 @@ def seed():
             "escala_calificacion.ver", "escala_calificacion.crear",
             "plazo_calificacion.ver", "plazo_calificacion.crear",
             "plazo_entrega_fisica.ver", "plazo_entrega_fisica.crear",
+            "plazo_pago_modulo.ver",
             "alumnos.ver", "alumnos.crear", "alumnos.editar",
             "carreras.ver", "carreras.crear", "carreras.editar",
             # El flujo de Inscripción/Incorporación lee Modalidad Académica y
@@ -182,6 +184,7 @@ def seed():
             "historial.ver",
             "documentos.revisar", "documentos.aprobar_beca",
             "becas.reactivar", "becas.anular",
+            "plazo_pago_modulo.ver", "plazo_pago_modulo.crear",
             # Informe Económico/Pagos leen Programa/Versión/Edición/Tipo de
             # Descuento/Carrera como referencia (selects, columnas), pero
             # "Gestionar" esos catálogos no es de Adm Contable en la tabla de
@@ -225,6 +228,7 @@ def seed():
             "escala_calificacion.ver",
             "plazo_calificacion.ver",
             "plazo_entrega_fisica.ver",
+            "plazo_pago_modulo.ver",
             "requisitos.ver",
         ],
 
@@ -700,6 +704,8 @@ def _descripcion_permiso(codigo: str) -> str:
         "plazo_calificacion.crear": "Crear/activar plazo de calificación por tipo de programa (activa el nuevo, desactiva el anterior)",
         "plazo_entrega_fisica.ver": "Ver plazo de entrega de carpeta física por tipo de programa",
         "plazo_entrega_fisica.crear": "Crear/activar plazo de entrega de carpeta física por tipo de programa (activa el nuevo, desactiva el anterior)",
+        "plazo_pago_modulo.ver": "Ver plazo de pago de la cuota de módulo por tipo de programa",
+        "plazo_pago_modulo.crear": "Crear/activar plazo de pago de módulo por tipo de programa (activa el nuevo, desactiva el anterior)",
         "modalidades_academicas.ver": "Ver modalidades académicas",
         "modalidades_academicas.editar": "Editar modalidades académicas",
         "carreras.ver": "Ver carreras",

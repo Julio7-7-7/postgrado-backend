@@ -397,6 +397,12 @@ def _estado_financiero(
     def _target_de(p: Pago, es_origen: bool):
         if p.id_detalle_programa_modulo is None:
             return "matricula"
+        if p.tipo_concepto != "cuota":
+            # Un cargo de tutoría (SCRUM-11) o cualquier otro concepto que no
+            # sea la cuota normal del módulo cae en el bucket "otros" ya
+            # existente — nunca debe contarse como pago de la cuota, o
+            # tapa/ensucia el cálculo de deuda/avance del módulo.
+            return "otros"
         if not es_origen:
             return p.id_detalle_programa_modulo
         odpm = origin_dpm_por_id.get(p.id_detalle_programa_modulo)
@@ -520,6 +526,7 @@ def _serializar_pago(p: Pago) -> dict:
         "id_detalle_programa_modulo": p.id_detalle_programa_modulo,
         "monto": float(p.monto),
         "concepto": p.concepto,
+        "tipo_concepto": p.tipo_concepto,
     }
 
 

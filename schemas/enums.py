@@ -55,6 +55,13 @@ class NotaCalificacion(str, Enum):
     SOBRESALIENTE = "sobresaliente"
 
 
+class TipoConceptoEnum(str, Enum):
+    cuota = "cuota"
+    matricula = "matricula"
+    tutoria = "tutoria"
+    otros = "otros"
+
+
 ESTADOS_CON_CALIFICACION = {"inscrito", "incorporado", "finalizado", "graduado"}
 
 
