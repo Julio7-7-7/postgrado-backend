@@ -5,6 +5,7 @@ import math
 from database import get_db
 from dependencies import get_current_user, require_permiso
 from models.detalle_programa_alumno import DetalleProgramaAlumno
+from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.modalidad_academica import ModalidadAcademica
 from models.tipo_descuento import TipoDescuento
 from models.modalidad_tipo_descuento import ModalidadTipoDescuento
@@ -31,7 +32,8 @@ from schemas.detalle_programa_alumno import (
     FormularioDescuentoUpdate, RetirarRequest, RetiroAdministrativoRequest, CarpetaFisicaRequest,
 )
 from schemas.confirmacion_dpa import RechazarBecaRequest, ReactivarBecaRequest, AnularBecaRequest
-from schemas.enums import clasificar_nota
+from schemas.enums import clasificar_nota, ESTADOS_CON_CALIFICACION
+from routers.pagos.matriz import _estado_financiero
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
 from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica
@@ -235,6 +237,54 @@ def perder_becas_por_modulo_reprobado(id_detalle_programa_modulo: int, modulo_or
             id_detalle_destino=detalle.id_detalle_programa_alumno,
             tipo_movimiento="beca_perdida",
             motivo=f"Reprobó el Módulo {modulo_orden} ({'Abandonó' if cal == 'abandono' else 'Insuficiente'})",
+            cambios={"id_tipo_descuento": perdido},
+        ))
+
+
+def perder_becas_por_modulo_impago(id_detalle_programa_modulo: int, modulo_orden: int, db: Session):
+    """Venció el plazo de pago del módulo (SCRUM-11) y el alumno no pagó la
+    cuota: pierde la beca con el mismo mecanismo que
+    perder_becas_por_modulo_reprobado (SCRUM-9), motivo distinto. No bloquea
+    la calificación ni fuerza nada en el módulo — el alumno queda disponible
+    en /solicitud/candidatos-migracion igual que cualquier DPA con nota
+    faltante, sin cambios en esa consulta."""
+    dpm = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_detalle_programa_modulo == id_detalle_programa_modulo
+    ).first()
+    if not dpm:
+        return
+    edicion = dpm.programa_version_edicion
+    if not edicion:
+        return
+    dpm_list = db.query(DetalleProgramaModulo).filter(
+        DetalleProgramaModulo.id_programa_version_edicion == dpm.id_programa_version_edicion
+    ).all()
+    alumnos = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_programa_version_edicion == dpm.id_programa_version_edicion,
+        DetalleProgramaAlumno.estado.in_(ESTADOS_CON_CALIFICACION),
+    ).all()
+    for detalle in alumnos:
+        if not detalle.id_tipo_descuento:
+            continue  # sin beca activa, nada que perder
+
+        est = _estado_financiero(
+            db, detalle, dpm_list, float(edicion.precio or 0), float(edicion.matricula or 0)
+        )
+        pagado = est["pagado_por_dpm"].get(id_detalle_programa_modulo, 0.0)
+        esperado = est["expecteds"].get(id_detalle_programa_modulo, 0.0)
+        if pagado >= esperado - 0.005:
+            continue  # ya pagó, sin consecuencia
+
+        perdido = detalle.id_tipo_descuento
+        detalle.id_tipo_descuento_perdido = perdido
+        detalle.id_tipo_descuento = None
+        detalle.descuento_aplicado = 0.0
+        detalle.beca_confirmada = False
+        db.add(HistorialInscripcion(
+            id_detalle_origen=detalle.id_detalle_programa_alumno,
+            id_detalle_destino=detalle.id_detalle_programa_alumno,
+            tipo_movimiento="beca_perdida",
+            motivo=f"No pagó el Módulo {modulo_orden} dentro del plazo",
             cambios={"id_tipo_descuento": perdido},
         ))
 

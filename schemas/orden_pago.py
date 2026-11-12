@@ -3,10 +3,17 @@ from pydantic import BaseModel, Field
 
 
 class OrdenPagoItem(BaseModel):
-    tipo: str  # matricula | cuota
+    tipo: str  # matricula | cuota | tutoria
     id_detalle_programa_modulo: int | None
     concepto: str
     monto: float
+
+
+class OrdenPagoTutoria(BaseModel):
+    id_detalle_programa_alumno: int
+    id_detalle_programa_modulo: int
+    motivo: str = Field(..., min_length=1)
+    fecha_emision: date | None = None
 
 
 class OrdenPagoEmitir(BaseModel):

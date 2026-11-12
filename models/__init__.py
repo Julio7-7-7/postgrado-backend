@@ -5,6 +5,7 @@ from models.modulo import Modulo
 from models.disposicion_horas import DisposicionHoras
 from models.plazo_calificacion import PlazoCalificacion
 from models.plazo_entrega_fisica import PlazoEntregaFisica
+from models.plazo_pago_modulo import PlazoPagoModulo
 from models.escala_calificacion import EscalaCalificacion, EscalaCalificacionTramo
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera

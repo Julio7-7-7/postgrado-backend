@@ -13,6 +13,7 @@ class Pago(Base):
     id_detalle_programa_modulo = Column(Integer, ForeignKey("detalle_programa_modulo.id_detalle_programa_modulo"), nullable=True)
     monto = Column(Numeric(10, 2), nullable=False)
     concepto = Column(String(100), nullable=False)
+    tipo_concepto = Column(String(20), nullable=False, default="cuota")
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

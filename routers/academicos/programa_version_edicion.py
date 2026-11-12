@@ -13,6 +13,7 @@ from models.disposicion_horas import DisposicionHoras
 from models.escala_calificacion import EscalaCalificacion
 from models.plazo_calificacion import PlazoCalificacion
 from models.plazo_entrega_fisica import PlazoEntregaFisica
+from models.plazo_pago_modulo import PlazoPagoModulo
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.alumno import Alumno
@@ -238,6 +239,13 @@ def crear(data: ProgramaVersionEdicionCreate, db: Session = Depends(get_db), cur
         ).first()
         if plazo_entrega:
             nueva.id_plazo_entrega_fisica = plazo_entrega.id_plazo_entrega_fisica
+
+        plazo_pago = db.query(PlazoPagoModulo).filter(
+            PlazoPagoModulo.id_tipo_programa == tipo.id_tipo_programa,
+            PlazoPagoModulo.estado == "activo",
+        ).first()
+        if plazo_pago:
+            nueva.id_plazo_pago_modulo = plazo_pago.id_plazo_pago_modulo
 
         if disposicion and disposicion.creditos_minimos:
             total_creditos = sum(m.creditos for m in modulos)
