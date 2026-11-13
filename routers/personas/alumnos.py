@@ -142,12 +142,20 @@ def obtener(id: int, db: Session = Depends(get_db), current_user: UserResponse =
 
 
 @router.get("/{id}/historial-deuda")
-def historial_deuda(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(require_permiso("alumnos.ver"))):
+def historial_deuda(id: int, db: Session = Depends(get_db), current_user: UserResponse = Depends(get_current_user)):
     """Alerta de historial de deuda al re-inscribirse (SCRUM-18): clasifica
     las inscripciones retiradas de este alumno en CUALQUIER programa/edición.
     Solo consulta, no bloquea nada por sí sola — el bloqueo real vive en
     _verificar_historial_deuda (routers/inscripciones/detalle_alumno.py),
-    llamada por los endpoints que crean una inscripción nueva."""
+    llamada por los endpoints que crean una inscripción nueva.
+    Acceso dual: un admin con 'alumnos.ver' puede consultar cualquier alumno
+    (lo usan inscribir-alumno/empezar-incorporacion); el propio alumno puede
+    consultar SU PROPIO historial sin ese permiso (lo usa el portal self-service,
+    rol 'alumno', que nunca tiene 'alumnos.ver')."""
+    es_propio = current_user.profile_type == "alumno" and current_user.id_profile == id
+    tiene_permiso = any(p.codigo == "alumnos.ver" for p in current_user.permisos)
+    if not es_propio and not tiene_permiso:
+        raise HTTPException(status_code=403, detail="Permiso denegado: se requiere 'alumnos.ver'")
     if not db.query(Alumno).filter(Alumno.id_alumno == id).first():
         raise HTTPException(status_code=404, detail="Alumno no encontrado")
     return clasificar_historial_deuda(db, id)
