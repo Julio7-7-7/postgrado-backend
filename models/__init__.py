@@ -49,3 +49,6 @@ from models.solicitud_migracion import SolicitudMigracion
 from models.backup import Backup
 from models.informe_notas import InformeNotas
 from models.certificado_notas import CertificadoNotas
+from models.plantilla_compromiso_pago import PlantillaCompromisoPago
+from models.compromiso_pago import CompromisoPago
+from models.compromiso_pago_version import CompromisoPagoVersion
