@@ -747,6 +747,9 @@ def crear_admin(
             id_mod = None
             mod_orden = 1
 
+        from routers.inscripciones.detalle_alumno import _verificar_historial_deuda
+        historial_deuda = _verificar_historial_deuda(data.id_alumno, data.justificacion_deuda, db)
+
         nuevo = DetalleProgramaAlumno(
             id_programa_version_edicion=data.id_programa_version_edicion,
             id_alumno=data.id_alumno,
@@ -766,6 +769,16 @@ def crear_admin(
         generar_control_documentacion(nuevo.id_detalle_programa_alumno, data.id_modalidad_academica, db)
         if data.id_tipo_descuento:
             generar_control_descuento(nuevo.id_detalle_programa_alumno, data.id_modalidad_academica, data.id_tipo_descuento, db)
+
+        if historial_deuda:
+            db.add(HistorialInscripcion(
+                id_detalle_origen=nuevo.id_detalle_programa_alumno,
+                id_detalle_destino=nuevo.id_detalle_programa_alumno,
+                tipo_movimiento="alerta_deuda_omitida",
+                motivo=data.justificacion_deuda.strip(),
+                cambios={"inscripciones_con_deuda": historial_deuda["inscripciones_con_deuda"]},
+                id_usuario=current_user.id_usuario,
+            ))
 
         db.commit()
         db.refresh(nuevo)
@@ -1277,6 +1290,9 @@ def aprobar(
                 detail="El alumno ya tiene una inscripción en esta edición. Rechazá esta solicitud."
             )
 
+        from routers.inscripciones.detalle_alumno import _verificar_historial_deuda
+        historial_deuda = _verificar_historial_deuda(solicitud.id_alumno, data.justificacion_deuda, db)
+
         nuevo = DetalleProgramaAlumno(
             id_programa_version_edicion=inc.id_programa_version_edicion,
             id_alumno=solicitud.id_alumno,
@@ -1303,6 +1319,17 @@ def aprobar(
             motivo=None,
         )
         db.add(historial)
+
+        if historial_deuda:
+            db.add(HistorialInscripcion(
+                id_detalle_origen=nuevo.id_detalle_programa_alumno,
+                id_detalle_destino=nuevo.id_detalle_programa_alumno,
+                id_solicitud=solicitud.id_solicitud,
+                tipo_movimiento="alerta_deuda_omitida",
+                motivo=data.justificacion_deuda.strip(),
+                cambios={"inscripciones_con_deuda": historial_deuda["inscripciones_con_deuda"]},
+                id_usuario=current_user.id_usuario,
+            ))
 
         from routers.inscripciones.detalle_alumno import generar_control_documentacion, generar_control_descuento
         generar_control_documentacion(nuevo.id_detalle_programa_alumno, inc.id_modalidad_academica, db)
@@ -1388,6 +1415,9 @@ def aprobar(
                 detail="El alumno ya tiene una inscripción en la edición destino. Elegí otra edición."
             )
 
+        from routers.inscripciones.detalle_alumno import _verificar_historial_deuda
+        historial_deuda = _verificar_historial_deuda(solicitud.id_alumno, data.justificacion_deuda, db)
+
         nuevo = DetalleProgramaAlumno(
             id_programa_version_edicion=data.id_programa_version_edicion,
             id_alumno=solicitud.id_alumno,
@@ -1453,6 +1483,17 @@ def aprobar(
             motivo=data.motivo or "",
         )
         db.add(historial)
+
+        if historial_deuda:
+            db.add(HistorialInscripcion(
+                id_detalle_origen=dpa_origen.id_detalle_programa_alumno,
+                id_detalle_destino=nuevo.id_detalle_programa_alumno,
+                id_solicitud=solicitud.id_solicitud,
+                tipo_movimiento="alerta_deuda_omitida",
+                motivo=data.justificacion_deuda.strip(),
+                cambios={"inscripciones_con_deuda": historial_deuda["inscripciones_con_deuda"]},
+                id_usuario=current_user.id_usuario,
+            ))
 
         solicitud.id_detalle_origen = nuevo.id_detalle_programa_alumno
 

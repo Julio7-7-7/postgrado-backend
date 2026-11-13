@@ -80,6 +80,7 @@ class AprobarSolicitudRequest(BaseModel):
     id_tipo_descuento: int | None = None
     id_modulo_inicio: int | None = None
     motivo: str = ""
+    justificacion_deuda: str | None = None
 
 
 class SolicitudAdminCreate(BaseModel):
@@ -91,6 +92,7 @@ class SolicitudAdminCreate(BaseModel):
     id_modulo_inicio: int | None = None
     numero_registro: str | None = None
     motivo: str | None = None
+    justificacion_deuda: str | None = None
 
     @field_validator("numero_registro")
     @classmethod

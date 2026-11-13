@@ -48,6 +48,7 @@ class DetalleProgramaAlumnoBase(BaseModel):
 
 class DetalleProgramaAlumnoCreate(DetalleProgramaAlumnoBase):
     numero_registro: str | None = None
+    justificacion_deuda: str | None = None
 
     @field_validator("numero_registro")
     @classmethod
