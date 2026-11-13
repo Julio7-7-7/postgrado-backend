@@ -97,7 +97,7 @@ def seed():
 
         "historial.ver",
         "notas.subir", "notas.ver", "notas.aprobar", "notas.recuperatorio",
-        "informes_notas.gestionar", "certificados.gestionar",
+        "informes_notas.gestionar", "certificados.gestionar", "compromisos_pago.gestionar",
 
         "reportes.ver", "reportes.generar",
 
@@ -154,7 +154,7 @@ def seed():
             # 2026-09-28 estuvieron acá como parche puntual para ese select.
             "documentos.revisar", "documentos.aprobar_inscripcion",
             "notas.ver",
-            "informes_notas.gestionar", "certificados.gestionar",
+            "informes_notas.gestionar", "certificados.gestionar", "compromisos_pago.gestionar",
             "historial.ver",
         ],
 
@@ -220,7 +220,7 @@ def seed():
             "pagos.ver",
             "documentos.revisar", "documentos.aprobar_inscripcion", "documentos.aprobar_beca",
             "notas.ver", "notas.aprobar", "notas.recuperatorio",
-            "informes_notas.gestionar", "certificados.gestionar",
+            "informes_notas.gestionar", "certificados.gestionar", "compromisos_pago.gestionar",
             "reportes.ver", "reportes.generar",
             "historial.ver",
             "modalidades_academicas.ver",
@@ -730,6 +730,7 @@ def _descripcion_permiso(codigo: str) -> str:
         "tipos_solicitud.editar": "Editar tipos de solicitud",
         "informes_notas.gestionar": "Generar y gestionar informes de notas",
         "certificados.gestionar": "Generar certificados de notas",
+        "compromisos_pago.gestionar": "Redactar y gestionar plantillas y documentos de compromiso de pago",
         "reportes.ver": "Consultar los reportes de gestión",
         "reportes.generar": "Generar e imprimir reportes de gestión",
         "backups.ver": "Consultar el historial de backups",
