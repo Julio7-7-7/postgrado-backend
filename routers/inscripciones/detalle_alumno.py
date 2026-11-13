@@ -34,7 +34,7 @@ from schemas.detalle_programa_alumno import (
 )
 from schemas.confirmacion_dpa import RechazarBecaRequest, ReactivarBecaRequest, AnularBecaRequest
 from schemas.enums import clasificar_nota, ESTADOS_CON_CALIFICACION
-from routers.pagos.matriz import _estado_financiero
+from routers.pagos.matriz import _estado_financiero, clasificar_historial_deuda
 from schemas.admin import AutoInscribirRequest
 from schemas.auth import UserResponse
 from routers._utils import resolver_modulo_inicio, validar_carrera_modalidad, guardar_documento_base64, fecha_limite_entrega_fisica, dias_totales_entrega_fisica, nombres_usuarios_batch
@@ -96,6 +96,31 @@ def _validar_no_inscripcion_programa(id_alumno: int, id_programa_version_edicion
             detail="Ya tenés una inscripción activa en otra edición de este programa. "
                    "Esperá a que sea rechazada o retirada para postularse nuevamente."
         )
+
+
+def _verificar_historial_deuda(id_alumno: int, justificacion: str | None, db: Session, *, bloqueo_duro: bool = False) -> dict | None:
+    """Alerta de historial de deuda al re-inscribirse (SCRUM-18). Solo
+    'deuda' bloquea — 'abandono'/'limpio' nunca impiden nada, son solo
+    informativos del lado del frontend. En flujos con un admin del otro
+    lado (bloqueo_duro=False) el 409 se puede superar mandando
+    `justificacion`, que el caller debe guardar en HistorialInscripcion
+    (tipo_movimiento='alerta_deuda_omitida') junto al resultado devuelto acá.
+    En el auto-servicio del portal (bloqueo_duro=True) no hay forma de
+    superarlo — no hay nadie del lado admin para justificarlo."""
+    resultado = clasificar_historial_deuda(db, id_alumno)
+    if resultado["nivel"] != "deuda":
+        return None
+    if bloqueo_duro:
+        raise HTTPException(status_code=409, detail={
+            "mensaje": "Tenés una deuda pendiente de una inscripción anterior. Contactate con administración para regularizarla.",
+            "historial_deuda": resultado,
+        })
+    if not justificacion or not justificacion.strip():
+        raise HTTPException(status_code=409, detail={
+            "mensaje": "Este alumno tiene una deuda pendiente de una inscripción anterior.",
+            "historial_deuda": resultado,
+        })
+    return resultado
 
 
 def _validar_cupo(id_programa_version_edicion, db: Session):
@@ -467,6 +492,8 @@ def crear(data: DetalleProgramaAlumnoCreate, db: Session = Depends(get_db), curr
 
     _validar_no_inscripcion_programa(data.id_alumno, data.id_programa_version_edicion, db)
 
+    historial_deuda = _verificar_historial_deuda(data.id_alumno, data.justificacion_deuda, db)
+
     _validar_cupo(data.id_programa_version_edicion, db)
 
     descuento_aplicado = 0.0
@@ -475,6 +502,7 @@ def crear(data: DetalleProgramaAlumnoCreate, db: Session = Depends(get_db), curr
         descuento_aplicado = td.porcentaje
 
     payload = data.model_dump()
+    payload.pop("justificacion_deuda", None)
     numero_registro_nuevo = payload.pop("numero_registro", None)
 
     nombre_modalidad = (modalidad.nombre_modalidad or "").strip().lower()
@@ -491,6 +519,16 @@ def crear(data: DetalleProgramaAlumnoCreate, db: Session = Depends(get_db), curr
     nuevo.fecha_inscripcion = date.today()
     db.add(nuevo)
     db.flush()
+
+    if historial_deuda:
+        db.add(HistorialInscripcion(
+            id_detalle_origen=nuevo.id_detalle_programa_alumno,
+            id_detalle_destino=nuevo.id_detalle_programa_alumno,
+            tipo_movimiento="alerta_deuda_omitida",
+            motivo=data.justificacion_deuda.strip(),
+            cambios={"inscripciones_con_deuda": historial_deuda["inscripciones_con_deuda"]},
+            id_usuario=current_user.id_usuario,
+        ))
 
     if numero_registro_nuevo:
         alumno_perfil = db.query(Alumno).filter(Alumno.id_alumno == data.id_alumno).first()
@@ -671,6 +709,8 @@ def auto_inscribir(data: AutoInscribirRequest, db: Session = Depends(get_db), cu
         )
 
     _validar_no_inscripcion_programa(current_user.id_profile, data.id_programa_version_edicion, db)
+
+    _verificar_historial_deuda(current_user.id_profile, None, db, bloqueo_duro=True)
 
     pve = db.query(ProgramaVersionEdicion).filter(
         ProgramaVersionEdicion.id_programa_version_edicion == data.id_programa_version_edicion

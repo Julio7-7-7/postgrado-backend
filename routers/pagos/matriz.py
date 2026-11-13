@@ -986,6 +986,46 @@ def buscar_alumnos(
     return {"items": items}
 
 
+def clasificar_historial_deuda(db: Session, id_alumno: int) -> dict:
+    """Recorre TODAS las inscripciones retiradas de un alumno, en cualquier
+    programa/edición (SCRUM-18), y clasifica su historial para la alerta al
+    re-inscribirse: 'deuda' si alguna quedó con saldo pendiente, 'abandono'
+    si alguna se retiró sin deber nada, 'limpio' si no tiene ninguna
+    retirada. 'deuda' domina sobre 'abandono' si el alumno tiene de las dos.
+    Mismo cálculo de deuda que _retirados_pendientes (routers/pagos/redistribucion.py,
+    SCRUM-10), pero sin acotar a una sola edición."""
+    retiradas = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_alumno == id_alumno,
+        DetalleProgramaAlumno.estado == "retirado",
+    ).all()
+
+    con_deuda: list[dict] = []
+    sin_deuda: list[dict] = []
+    for detalle in retiradas:
+        edicion = detalle.programa_version_edicion
+        if not edicion:
+            continue
+        dpm_list = db.query(DetalleProgramaModulo).filter(
+            DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
+        ).all()
+        est = _estado_financiero(db, detalle, dpm_list, float(edicion.precio or 0), float(edicion.matricula or 0))
+        deuda = max(0.0, est["matricula_esperado"] - est["matricula_pagado"] + est["total_esperado_cuotas"] - sum(est["pagado_por_dpm"].values()))
+        item = {
+            "id_detalle_programa_alumno": detalle.id_detalle_programa_alumno,
+            "deuda": round(deuda, 2),
+            "fecha_inscripcion": str(detalle.fecha_inscripcion) if detalle.fecha_inscripcion else None,
+            **_contexto(db, detalle)["edicion"],
+        }
+        (con_deuda if deuda > 0.005 else sin_deuda).append(item)
+
+    nivel = "deuda" if con_deuda else ("abandono" if sin_deuda else "limpio")
+    return {
+        "nivel": nivel,
+        "inscripciones_con_deuda": con_deuda,
+        "inscripciones_abandono": sin_deuda,
+    }
+
+
 @router.get("/transcript/{id_alumno}")
 def transcript_pagos(
     id_alumno: int,
