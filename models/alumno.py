@@ -9,7 +9,7 @@ class Alumno(Base):
 
     id_alumno = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_persona = Column(Integer, ForeignKey("personas.id_persona"), nullable=False, unique=True)
-    numero_registro = Column(String(30), nullable=True)
+    numero_registro = Column(String(20), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

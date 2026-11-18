@@ -5,12 +5,12 @@ from pydantic import BaseModel, Field
 class PlantillaCompromisoPagoCreate(BaseModel):
     id_tipo_programa: int
     id_tipo_descuento: int | None = None
-    nombre: str = Field(..., min_length=1, max_length=150)
+    nombre: str = Field(..., min_length=1, max_length=100)
     contenido_html: str = Field(..., min_length=1)
 
 
 class PlantillaCompromisoPagoUpdate(BaseModel):
-    nombre: str | None = Field(None, min_length=1, max_length=150)
+    nombre: str | None = Field(None, min_length=1, max_length=100)
     contenido_html: str | None = Field(None, min_length=1)
     estado: str | None = None
 

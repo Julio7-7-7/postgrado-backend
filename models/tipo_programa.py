@@ -7,7 +7,7 @@ class TipoPrograma(Base):
     __tablename__ = "tipos_programa"
 
     id_tipo_programa = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    nombre = Column(String(100), nullable=False, unique=True)
+    nombre = Column(String(60), nullable=False, unique=True)
     estado = Column(String(20), nullable=False, default="activo")
     cupo_minimo = Column(Integer, nullable=True)
     duracion_minima_dias = Column(Integer, nullable=True)

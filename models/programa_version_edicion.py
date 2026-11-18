@@ -8,7 +8,7 @@ class ProgramaVersionEdicion(Base):
 
     id_programa_version_edicion = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_programa_version = Column(Integer, ForeignKey("programas_version.id_programa_version"), nullable=False)
-    modalidad = Column(String(50), nullable=False, default="presencial")
+    modalidad = Column(String(20), nullable=False, default="presencial")
     edicion = Column(Integer, nullable=False)
     semestre = Column(Integer, nullable=False)
     anio = Column(Integer, nullable=False)
@@ -16,7 +16,7 @@ class ProgramaVersionEdicion(Base):
     fecha_inicio = Column(Date, nullable=True)
     fecha_fin = Column(Date, nullable=True)
     cupo_maximo = Column(Integer, nullable=True)
-    descripcion = Column(String(500), nullable=True)
+    descripcion = Column(String(200), nullable=True)
     precio = Column(Float, nullable=True)
     matricula = Column(Float, nullable=True, default=0)
     es_historico = Column(Boolean, default=False, nullable=False)

@@ -22,7 +22,7 @@ class InformeNotas(Base):
     estado = Column(String(20), nullable=False, default="enviado")
     observaciones = Column(Text, nullable=True)
     emitido_por = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
-    emitido_por_nombre = Column(String(120), nullable=True)
+    emitido_por_nombre = Column(String(100), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

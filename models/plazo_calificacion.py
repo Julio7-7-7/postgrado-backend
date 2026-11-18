@@ -34,7 +34,7 @@ class PlazoCalificacion(Base):
     id_plazo_calificacion = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_tipo_programa = Column(Integer, ForeignKey("tipos_programa.id_tipo_programa"), nullable=False)
     dias_habiles_plazo = Column(SmallInteger, nullable=False)
-    motivo = Column(String(300), nullable=True)
+    motivo = Column(String(200), nullable=True)
     estado = Column(String(20), nullable=False, default="activo")
     creado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     desactivado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)

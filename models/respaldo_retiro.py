@@ -11,5 +11,5 @@ class RespaldoRetiro(Base):
 
     id_respaldo = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_historial = Column(Integer, ForeignKey("historial_inscripcion.id_historial"), nullable=False, unique=True)
-    ruta_archivo = Column(String(255), nullable=False)
+    ruta_archivo = Column(String(150), nullable=False)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)

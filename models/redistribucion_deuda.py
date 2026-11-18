@@ -27,7 +27,7 @@ class RedistribucionDeuda(Base):
     metodo = Column(String(20), nullable=False)
     monto_total = Column(Numeric(10, 2), nullable=False)
     motivo = Column(Text, nullable=False)
-    ruta_respaldo = Column(String(255), nullable=False)
+    ruta_respaldo = Column(String(150), nullable=False)
     estado = Column(String(20), nullable=False, default="activa")
     motivo_anulacion = Column(Text, nullable=True)
     anulado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)

@@ -14,6 +14,6 @@ class TipoSolicitud(Base):
 
     id_tipo_solicitud = Column(Integer, primary_key=True, index=True, autoincrement=True)
     codigo = Column(String(30), nullable=False, unique=True)
-    nombre = Column(String(100), nullable=False)
+    nombre = Column(String(60), nullable=False)
 
     solicitudes = relationship("Solicitud", back_populates="tipo")
