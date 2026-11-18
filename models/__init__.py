@@ -6,6 +6,7 @@ from models.disposicion_horas import DisposicionHoras
 from models.plazo_calificacion import PlazoCalificacion
 from models.plazo_entrega_fisica import PlazoEntregaFisica
 from models.plazo_pago_modulo import PlazoPagoModulo
+from models.redistribucion_deuda import RedistribucionDeuda, RedistribucionDeudaOrigen, RedistribucionDeudaAjuste
 from models.escala_calificacion import EscalaCalificacion, EscalaCalificacionTramo
 from models.modalidad_academica import ModalidadAcademica
 from models.carrera import Carrera
@@ -48,3 +49,6 @@ from models.solicitud_migracion import SolicitudMigracion
 from models.backup import Backup
 from models.informe_notas import InformeNotas
 from models.certificado_notas import CertificadoNotas
+from models.plantilla_compromiso_pago import PlantillaCompromisoPago
+from models.compromiso_pago import CompromisoPago
+from models.compromiso_pago_version import CompromisoPagoVersion

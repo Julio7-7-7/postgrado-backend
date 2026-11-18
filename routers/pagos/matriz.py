@@ -12,6 +12,7 @@ from models.detalle_programa_alumno import DetalleProgramaAlumno
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.historial_inscripcion import HistorialInscripcion
 from models.historial_precio_cuota import HistorialPrecioCuota
+from models.redistribucion_deuda import RedistribucionDeuda, RedistribucionDeudaAjuste
 from models.modulo import Modulo
 from models.orden_pago import OrdenPago
 from models.pago import Pago
@@ -262,6 +263,31 @@ def _congelados_batch(db: Session, dpa_ids: list[int]) -> dict[int, dict[int, fl
     return resultado
 
 
+def _ajustes_redistribucion_batch(db: Session, dpa_ids: list[int]) -> dict[int, dict[int, float]]:
+    """Versión por lote de los ajustes de redistribución de deuda (SCRUM-10):
+    una sola consulta para todos los DPAs dados, agrupada por DPA y luego por
+    módulo. Solo cuenta eventos con estado='activa' — anular un evento apaga
+    su efecto acá sin tocar las filas ya escritas. Un alumno puede tener más
+    de un ajuste acumulado de eventos distintos, por eso se suma en vez de
+    pisarse (a diferencia de _congelados_batch, que reemplaza)."""
+    if not dpa_ids:
+        return {}
+    resultado: dict[int, dict[int, float]] = {}
+    filas = (
+        db.query(RedistribucionDeudaAjuste)
+        .join(RedistribucionDeuda, RedistribucionDeuda.id_redistribucion == RedistribucionDeudaAjuste.id_redistribucion)
+        .filter(
+            RedistribucionDeudaAjuste.id_detalle_programa_alumno.in_(dpa_ids),
+            RedistribucionDeuda.estado == "activa",
+        )
+        .all()
+    )
+    for f in filas:
+        por_modulo = resultado.setdefault(f.id_detalle_programa_alumno, {})
+        por_modulo[f.id_detalle_programa_modulo] = por_modulo.get(f.id_detalle_programa_modulo, 0.0) + float(f.monto_adicional)
+    return resultado
+
+
 class _PrefetchFinanciero:
     """Datos de migraciones/pagos de TODOS los alumnos de una edición,
     cargados por lote (ver _origenes_transitivos_batch/_movimientos_batch) —
@@ -274,6 +300,7 @@ class _PrefetchFinanciero:
         todos_origenes = {o for lst in self.origenes.values() for o in lst}
         self.movimientos = _movimientos_batch(db, list(set(dpa_ids) | todos_origenes))
         self.congelados = _congelados_batch(db, dpa_ids)
+        self.ajustes_redistribucion = _ajustes_redistribucion_batch(db, dpa_ids)
 
         if todos_origenes:
             origin_dpas = db.query(DetalleProgramaAlumno).filter(
@@ -331,6 +358,19 @@ def _estado_financiero(
         for id_dpm, monto in congelados.items():
             if id_dpm in expecteds:
                 expecteds[id_dpm] = monto
+        total_esperado_cuotas = sum(expecteds.values())
+
+    if prefetch is not None:
+        ajustes_redistribucion = prefetch.ajustes_redistribucion.get(detalle.id_detalle_programa_alumno, {})
+    else:
+        ajustes_redistribucion = _ajustes_redistribucion_batch(db, [detalle.id_detalle_programa_alumno]).get(detalle.id_detalle_programa_alumno, {})
+    if ajustes_redistribucion:
+        # Suma (no reemplaza, a diferencia de congelados arriba): un recargo
+        # de redistribución (SCRUM-10) se agrega ENCIMA del esperado normal
+        # (congelado o en vivo) de ese módulo puntual.
+        for id_dpm, monto in ajustes_redistribucion.items():
+            if id_dpm in expecteds:
+                expecteds[id_dpm] += monto
         total_esperado_cuotas = sum(expecteds.values())
 
     if prefetch is not None:
@@ -944,6 +984,46 @@ def buscar_alumnos(
         })
 
     return {"items": items}
+
+
+def clasificar_historial_deuda(db: Session, id_alumno: int) -> dict:
+    """Recorre TODAS las inscripciones retiradas de un alumno, en cualquier
+    programa/edición (SCRUM-18), y clasifica su historial para la alerta al
+    re-inscribirse: 'deuda' si alguna quedó con saldo pendiente, 'abandono'
+    si alguna se retiró sin deber nada, 'limpio' si no tiene ninguna
+    retirada. 'deuda' domina sobre 'abandono' si el alumno tiene de las dos.
+    Mismo cálculo de deuda que _retirados_pendientes (routers/pagos/redistribucion.py,
+    SCRUM-10), pero sin acotar a una sola edición."""
+    retiradas = db.query(DetalleProgramaAlumno).filter(
+        DetalleProgramaAlumno.id_alumno == id_alumno,
+        DetalleProgramaAlumno.estado == "retirado",
+    ).all()
+
+    con_deuda: list[dict] = []
+    sin_deuda: list[dict] = []
+    for detalle in retiradas:
+        edicion = detalle.programa_version_edicion
+        if not edicion:
+            continue
+        dpm_list = db.query(DetalleProgramaModulo).filter(
+            DetalleProgramaModulo.id_programa_version_edicion == detalle.id_programa_version_edicion
+        ).all()
+        est = _estado_financiero(db, detalle, dpm_list, float(edicion.precio or 0), float(edicion.matricula or 0))
+        deuda = max(0.0, est["matricula_esperado"] - est["matricula_pagado"] + est["total_esperado_cuotas"] - sum(est["pagado_por_dpm"].values()))
+        item = {
+            "id_detalle_programa_alumno": detalle.id_detalle_programa_alumno,
+            "deuda": round(deuda, 2),
+            "fecha_inscripcion": str(detalle.fecha_inscripcion) if detalle.fecha_inscripcion else None,
+            **_contexto(db, detalle)["edicion"],
+        }
+        (con_deuda if deuda > 0.005 else sin_deuda).append(item)
+
+    nivel = "deuda" if con_deuda else ("abandono" if sin_deuda else "limpio")
+    return {
+        "nivel": nivel,
+        "inscripciones_con_deuda": con_deuda,
+        "inscripciones_abandono": sin_deuda,
+    }
 
 
 @router.get("/transcript/{id_alumno}")
