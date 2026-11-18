@@ -12,6 +12,6 @@ class JustificanteRecuperatorio(Base):
     id_justificante = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_detalle_programa_modulo = Column(Integer, ForeignKey("detalle_programa_modulo.id_detalle_programa_modulo"), nullable=False)
     motivo = Column(Text, nullable=False)
-    ruta_archivo = Column(String(255), nullable=False)
+    ruta_archivo = Column(String(150), nullable=False)
     id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)

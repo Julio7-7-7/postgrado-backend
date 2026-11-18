@@ -351,6 +351,8 @@ def buscar_postulantes(
             Persona.nombre.ilike(like)
             | Persona.apellido.ilike(like)
             | Persona.ci.ilike(like)
+            | Persona.celular.ilike(like)
+            | Alumno.numero_registro.ilike(like)
         )
         .order_by(Persona.apellido, Persona.nombre)
         .limit(limit)
@@ -518,6 +520,7 @@ def _serializar_postulante(
             "apellido": alumno.apellido if alumno else "N/A",
             "ci": alumno.ci if alumno else None,
             "correo": alumno.correo if alumno else None,
+            "numero_registro": alumno.numero_registro if alumno else None,
         } if alumno else None,
         "control_documentacion": control_data,
         "docs_completados": docs_ok,

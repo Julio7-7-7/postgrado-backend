@@ -994,6 +994,7 @@ def candidatos_migracion(
             alumno_nombre=alumno.nombre if alumno else None,
             alumno_apellido=alumno.apellido if alumno else None,
             alumno_ci=alumno.ci if alumno else None,
+            alumno_numero_registro=alumno.numero_registro if alumno else None,
             id_detalle_programa_alumno=dpa.id_detalle_programa_alumno,
             id_programa_version_edicion=dpa.id_programa_version_edicion,
             dpa_estado=dpa.estado,
@@ -1061,6 +1062,7 @@ def candidatos_reincorporacion(
             alumno_nombre=alumno.nombre if alumno else None,
             alumno_apellido=alumno.apellido if alumno else None,
             alumno_ci=alumno.ci if alumno else None,
+            alumno_numero_registro=alumno.numero_registro if alumno else None,
             id_detalle_programa_alumno=dpa.id_detalle_programa_alumno,
             id_programa_version_edicion=dpa.id_programa_version_edicion,
             id_solicitud_en_curso=solicitud_en_curso.id_solicitud if solicitud_en_curso else None,
@@ -1885,6 +1887,7 @@ def preview_migracion(
             "nombre": alumno.nombre,
             "apellido": alumno.apellido,
             "ci": alumno.ci,
+            "numero_registro": alumno.numero_registro,
         },
         "origen": {
             "id_detalle_programa_alumno": dpa_origen.id_detalle_programa_alumno,

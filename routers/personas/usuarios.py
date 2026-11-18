@@ -182,7 +182,9 @@ def listar_usuarios(
         joinedload(Usuario.persona).joinedload(Persona.alumno),
         joinedload(Usuario.persona).joinedload(Persona.docente),
         joinedload(Usuario.persona).joinedload(Persona.administrativo),
-    ).outerjoin(Persona, Usuario.id_usuario == Persona.id_usuario)
+    ).outerjoin(Persona, Usuario.id_usuario == Persona.id_usuario).outerjoin(
+        Alumno, Persona.id_persona == Alumno.id_persona
+    )
 
     if q:
         patron = f"%{q.strip()}%"
@@ -192,6 +194,8 @@ def listar_usuarios(
                 Persona.nombre.ilike(patron),
                 Persona.apellido.ilike(patron),
                 Persona.ci.ilike(patron),
+                Persona.celular.ilike(patron),
+                Alumno.numero_registro.ilike(patron),
             )
         )
 

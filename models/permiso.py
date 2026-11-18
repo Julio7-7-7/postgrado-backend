@@ -7,7 +7,7 @@ class Permiso(Base):
     __tablename__ = "permisos"
 
     id_permiso = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    codigo = Column(String(100), unique=True, nullable=False)
+    codigo = Column(String(80), unique=True, nullable=False)
     descripcion = Column(String(200), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 

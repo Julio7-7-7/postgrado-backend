@@ -21,7 +21,7 @@ class PlantillaCompromisoPago(Base):
     id_plantilla_compromiso_pago = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_tipo_programa = Column(Integer, ForeignKey("tipos_programa.id_tipo_programa"), nullable=False)
     id_tipo_descuento = Column(Integer, ForeignKey("tipos_descuento.id_tipo_descuento"), nullable=True)
-    nombre = Column(String(150), nullable=False)
+    nombre = Column(String(100), nullable=False)
     contenido_html = Column(Text, nullable=False)
     estado = Column(String(20), nullable=False, default="activo")
     created_at = Column(DateTime, server_default=func.now(), nullable=False)

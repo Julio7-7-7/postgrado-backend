@@ -13,7 +13,7 @@ class DetalleProgramaModulo(Base):
     id_detalle_programa_modulo = Column(Integer, primary_key=True, index=True, autoincrement=True)
     id_programa_version_edicion = Column(Integer, ForeignKey("programa_version_edicion.id_programa_version_edicion"), nullable=False)
     id_modulo = Column(Integer, ForeignKey("modulos.id_modulo"), nullable=False)
-    modalidad = Column(String(50), nullable=True)
+    modalidad = Column(String(20), nullable=True)
     orden = Column(Integer, nullable=False)
     fecha_inicio = Column(Date, nullable=True)
     fecha_fin = Column(Date, nullable=True)

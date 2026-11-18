@@ -186,6 +186,8 @@ def listar(
                 or_(
                     Persona.nombre.ilike(f"%{q}%"),
                     Persona.apellido.ilike(f"%{q}%"),
+                    Persona.ci.ilike(f"%{q}%"),
+                    Persona.celular.ilike(f"%{q}%"),
                 )
             )
         if programa_id or id_programa_version or id_programa_version_edicion or anio:
