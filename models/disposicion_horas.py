@@ -45,7 +45,7 @@ class DisposicionHoras(Base):
     horas_totales_por_credito = Column(Numeric(5, 2), nullable=False)
     creditos_minimos = Column(Integer, nullable=False)
     dias_minimos_modulo = Column(Integer, nullable=False)
-    motivo = Column(String(300), nullable=True)
+    motivo = Column(String(200), nullable=True)
     estado = Column(String(20), nullable=False, default="activo")
     creado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     desactivado_por_id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)

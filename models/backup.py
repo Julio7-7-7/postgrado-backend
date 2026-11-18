@@ -7,7 +7,7 @@ class Backup(Base):
     __tablename__ = "backups"
 
     id_backup = Column(Integer, primary_key=True, index=True)
-    nombre = Column(String(250), nullable=False)
+    nombre = Column(String(100), nullable=False)
     ruta = Column(Text, nullable=False)
     tamano_bytes = Column(Integer, nullable=False, default=0)
     origen = Column(String(20), nullable=False, default="manual")  # manual | auto | previo_a_restaurar

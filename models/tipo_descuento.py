@@ -7,9 +7,9 @@ class TipoDescuento(Base):
     __tablename__ = "tipos_descuento"
 
     id_tipo_descuento = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    nombre = Column(String(100), nullable=False, unique=True)
+    nombre = Column(String(80), nullable=False, unique=True)
     porcentaje = Column(Numeric(5, 2), nullable=False)
-    descripcion = Column(String(500), nullable=True)
+    descripcion = Column(String(200), nullable=True)
     uso_unico = Column(Boolean, default=False, nullable=False)
     estado = Column(String(20), nullable=False, default="activo")
     created_at = Column(DateTime, server_default=func.now(), nullable=False)

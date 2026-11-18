@@ -10,7 +10,7 @@ class HistorialModulo(Base):
     id_detalle_programa_modulo = Column(Integer, ForeignKey("detalle_programa_modulo.id_detalle_programa_modulo"), nullable=False)
     estado_anterior = Column(String(20), nullable=True)
     estado_nuevo = Column(String(20), nullable=True)
-    motivo = Column(String(500), nullable=False)
+    motivo = Column(String(200), nullable=False)
     fecha_inicio_original = Column(Date, nullable=True)
     fecha_fin_original = Column(Date, nullable=True)
     fecha_inicio_nuevo = Column(Date, nullable=True)

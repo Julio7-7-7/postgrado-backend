@@ -26,11 +26,11 @@ class ContratacionDocente(Base):
     monto = Column(Numeric(10, 2), nullable=True)
     fecha_inicio = Column(Date, nullable=True)
     fecha_fin = Column(Date, nullable=True)
-    estado = Column(String(30), nullable=False, default="pendiente")
+    estado = Column(String(20), nullable=False, default="pendiente")
     # Código generado por Anzio (sistema externo) — llega días después de
     # iniciada la contratación, por eso nullable. Único por sí solo (ver
     # migración d0fada0967f4): no se recicla aunque la contratación se trunque.
-    codigo_oferta = Column(String(50), nullable=True, unique=True)
+    codigo_oferta = Column(String(20), nullable=True, unique=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 

@@ -8,7 +8,7 @@ class Carrera(Base):
     __tablename__ = "carreras"
 
     id_carrera = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    nombre = Column(String(200), nullable=False)
+    nombre = Column(String(100), nullable=False)
     codigo = Column(String(20), nullable=True)
     plan = Column(String(20), nullable=True)
     descripcion = Column(Text, nullable=True)
