@@ -446,10 +446,13 @@ def pagar_orden(
         raise HTTPException(status_code=400, detail="El código de boleta es obligatorio")
 
     # El código de boleta es la PK de la boleta real en el sistema de la UAGRM —
-    # nunca puede repetirse entre dos transacciones, sea cual sea su estado
-    # (una transacción anulada acá no "libera" el número, porque la boleta
-    # física ya se emitió del otro lado).
-    ya_existe = db.query(TransaccionPago).filter(TransaccionPago.codigo_boleta == codigo_boleta).first()
+    # no puede repetirse entre dos transacciones VIGENTES. Una transacción
+    # anulada sí libera el número (se corrigió un error de digitación, no un
+    # cobro real duplicado).
+    ya_existe = db.query(TransaccionPago).filter(
+        TransaccionPago.codigo_boleta == codigo_boleta,
+        TransaccionPago.estado == "confirmado",
+    ).first()
     if ya_existe:
         raise HTTPException(
             status_code=400,
