@@ -59,12 +59,18 @@ def _recoger_filas(
                 Usuario, Persona.id_usuario == Usuario.id_usuario
             ).filter(Usuario.activo.is_(activo == "si"))
         if patron:
-            query = query.filter(or_(
+            condiciones = [
                 Persona.correo.ilike(patron),
                 Persona.nombre.ilike(patron),
                 Persona.apellido.ilike(patron),
                 Persona.ci.ilike(patron),
-            ))
+                Persona.celular.ilike(patron),
+            ]
+            # numero_registro solo existe en Alumno — en esta iteracion "model" es
+            # Alumno/Docente/Administrativo segun el tipo que se este recorriendo.
+            if hasattr(model, "numero_registro"):
+                condiciones.append(model.numero_registro.ilike(patron))
+            query = query.filter(or_(*condiciones))
         for r, p in query.all():
             filas.append({
                 "tipo": t,

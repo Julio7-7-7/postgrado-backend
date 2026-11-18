@@ -176,6 +176,7 @@ def notas_por_edicion(
                 "nombre": alumno.nombre if alumno else "N/A",
                 "apellido": alumno.apellido if alumno else "N/A",
                 "ci": alumno.ci if alumno else None,
+                "numero_registro": alumno.numero_registro if alumno else None,
             } if alumno else None,
             "modulo_inicio": detalle.modulo_inicio,
             "estado": detalle.estado,
@@ -469,6 +470,7 @@ def modulos_vencidos_incompletos(
                         "nombre": alumno_map[d.id_alumno].nombre,
                         "apellido": alumno_map[d.id_alumno].apellido,
                         "ci": alumno_map[d.id_alumno].ci,
+                        "numero_registro": alumno_map[d.id_alumno].numero_registro,
                     } if d.id_alumno in alumno_map else None,
                     "pagado": pagos_edicion.get(d.id_detalle_programa_alumno, {}).get(
                         "pagos_modulos", {}
@@ -672,6 +674,7 @@ def notas_por_docente(
                     "nombre": alumno.nombre if alumno else "N/A",
                     "apellido": alumno.apellido if alumno else "N/A",
                     "ci": alumno.ci if alumno else None,
+                    "numero_registro": alumno.numero_registro if alumno else None,
                 } if alumno else None,
                 "modulo_inicio": dpa.modulo_inicio,
                 "estado": dpa.estado,
@@ -787,6 +790,7 @@ def notas_por_modulo(
                 "nombre": alumno.nombre if alumno else "N/A",
                 "apellido": alumno.apellido if alumno else "N/A",
                 "ci": alumno.ci if alumno else None,
+                "numero_registro": alumno.numero_registro if alumno else None,
             } if alumno else None,
             "modulo_inicio": dpa.modulo_inicio,
             "estado": dpa.estado,

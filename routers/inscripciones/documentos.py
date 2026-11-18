@@ -126,6 +126,7 @@ def listar(
             Persona, Alumno.id_persona == Persona.id_persona
         ).filter(
             Persona.nombre.ilike(like) | Persona.apellido.ilike(like) | Persona.ci.ilike(like)
+            | Persona.celular.ilike(like) | Alumno.numero_registro.ilike(like)
         )
 
     total = query.count()

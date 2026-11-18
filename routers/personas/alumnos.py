@@ -31,13 +31,17 @@ def buscar_personas(
     otro perfil (docente/administrativo) en vez de volver a tipearlos al dar
     de alta un alumno nuevo."""
     patron = f"%{q.strip()}%"
-    personas = db.query(Persona).options(
+    personas = db.query(Persona).outerjoin(
+        Alumno, Persona.id_persona == Alumno.id_persona
+    ).options(
         joinedload(Persona.alumno), joinedload(Persona.docente), joinedload(Persona.administrativo),
     ).filter(or_(
         Persona.nombre.ilike(patron),
         Persona.apellido.ilike(patron),
         Persona.ci.ilike(patron),
         Persona.correo.ilike(patron),
+        Persona.celular.ilike(patron),
+        Alumno.numero_registro.ilike(patron),
     )).order_by(Persona.apellido, Persona.nombre).limit(limit).all()
 
     roles_map = _roles_de_personas_batch(db, personas)
@@ -94,6 +98,8 @@ def listar(
             Persona.apellido.ilike(patron),
             Persona.ci.ilike(patron),
             Persona.correo.ilike(patron),
+            Persona.celular.ilike(patron),
+            Alumno.numero_registro.ilike(patron),
         ))
     return query.order_by(Persona.apellido, Persona.nombre).all()
 

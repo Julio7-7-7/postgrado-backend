@@ -32,6 +32,7 @@ def buscar_personas(
         Persona.apellido.ilike(patron),
         Persona.ci.ilike(patron),
         Persona.correo.ilike(patron),
+        Persona.celular.ilike(patron),
     )).order_by(Persona.apellido, Persona.nombre).limit(limit).all()
 
     roles_map = _roles_de_personas_batch(db, personas)
