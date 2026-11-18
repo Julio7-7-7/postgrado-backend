@@ -78,6 +78,7 @@ def _serializar_certificado(db: Session, cert, alumno=None, edicion=None, progra
             "nombre": alumno.nombre if alumno else None,
             "apellido": alumno.apellido if alumno else None,
             "ci": alumno.ci if alumno else None,
+            "numero_registro": alumno.numero_registro if alumno else None,
         } if alumno else None,
         "edicion": {
             "programa": programa.nombre_programa if programa else None,

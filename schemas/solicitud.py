@@ -261,6 +261,7 @@ class CandidatoMigracion(BaseModel):
     alumno_nombre: str | None = None
     alumno_apellido: str | None = None
     alumno_ci: str | None = None
+    alumno_numero_registro: str | None = None
     id_detalle_programa_alumno: int
     id_programa_version_edicion: int
     dpa_estado: str = ""
@@ -282,6 +283,7 @@ class CandidatoReincorporacion(BaseModel):
     alumno_nombre: str | None = None
     alumno_apellido: str | None = None
     alumno_ci: str | None = None
+    alumno_numero_registro: str | None = None
     id_detalle_programa_alumno: int
     id_programa_version_edicion: int
     programa_nombre: str | None = None
