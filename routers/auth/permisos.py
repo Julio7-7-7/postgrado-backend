@@ -10,7 +10,7 @@ from permiso_dependencias import PERMISO_DEPENDENCIAS
 router = APIRouter(prefix="/permisos", tags=["Permisos"], dependencies=[Depends(get_current_user)])
 
 
-@router.get("", response_model=list[PermisoResponse])
+@router.get("/", response_model=list[PermisoResponse])
 def listar_permisos(
     db: Session = Depends(get_db),
     _: UserResponse = Depends(require_permiso("roles.gestionar")),

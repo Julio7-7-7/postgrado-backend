@@ -23,7 +23,7 @@ def _calcular_advertencias(permisos: list[Permiso]) -> list[str]:
     ]
 
 
-@router.get("", response_model=list[RolResponse])
+@router.get("/", response_model=list[RolResponse])
 def listar_roles(
     db: Session = Depends(get_db),
     _: UserResponse = Depends(require_permiso("roles.gestionar")),
@@ -83,7 +83,7 @@ def obtener_rol(
     )
 
 
-@router.post("", response_model=RolResponse, status_code=201)
+@router.post("/", response_model=RolResponse, status_code=201)
 def crear_rol(
     data: RolCreate,
     db: Session = Depends(get_db),
