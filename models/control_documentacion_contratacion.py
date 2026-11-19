@@ -11,7 +11,7 @@ class ControlDocumentacionContratacion(Base):
     id_contratacion = Column(Integer, ForeignKey("contratacion_docente.id_contratacion"), nullable=False)
     id_requisito = Column(Integer, ForeignKey("requisitos.id_requisito"), nullable=False)
     url_documento = Column(String(150), nullable=True)
-    numero_cite = Column(String(20), nullable=True)
+    numero_cite = Column(String(40), nullable=True)
     estado = Column(String(20), nullable=False, default="pendiente")
     notas = Column(String(200), nullable=True)
     fecha_entrega = Column(Date, nullable=True)
