@@ -47,6 +47,25 @@ def _resolver_rol(db_, nombre_canonico):
     return None
 
 
+def _resolver_roles_todos(db_, nombre_canonico):
+    # A diferencia de _resolver_rol (que devuelve el primero y alcanza para
+    # crear perfiles/roles_data), el sync de permisos necesita TODAS las filas
+    # que coincidan — una instalacion puede tener la fila canonica Y la
+    # etiqueta legacy coexistiendo (duplicado real encontrado en produccion
+    # 2026-11-19: "adm_informatico" id=9 y "Administrativo Informático" id=1
+    # para la misma cuenta), y quedarse solo con la primera deja la otra sin
+    # sincronizar para siempre.
+    nombres = [nombre_canonico] + _ALIASES_ROL.get(nombre_canonico, [])
+    roles = db_.query(Rol).filter(Rol.nombre.in_(nombres)).all()
+    vistos = set()
+    resultado = []
+    for rol in roles:
+        if rol.id_rol not in vistos:
+            vistos.add(rol.id_rol)
+            resultado.append(rol)
+    return resultado
+
+
 def seed():
     roles_data = {
         "adm_informatico": "Acceso total al sistema. Gestiona roles, usuarios y configuración.",
@@ -289,31 +308,33 @@ def seed():
     # (agrega los faltantes y elimina los que sobran). Los roles que no están en el
     # mapa (p.ej. "Secretaria") no se tocan.
     for nombre_rol, permisos_rol in roles_permisos_map.items():
-        rol = _resolver_rol(db, nombre_rol)
-        if rol is None:
+        roles_coincidentes = _resolver_roles_todos(db, nombre_rol)
+        if not roles_coincidentes:
             continue
         codigos_objetivo = set(permisos_rol)
-        links_actuales = (
-            db.query(Permiso, RolesPermiso)
-            .join(RolesPermiso, RolesPermiso.id_permiso == Permiso.id_permiso)
-            .filter(RolesPermiso.id_rol == rol.id_rol)
-            .all()
-        )
-        for perm, link in links_actuales:
-            if perm.codigo not in codigos_objetivo:
-                db.delete(link)
-        db.commit()
-        for codigo in permisos_rol:
-            perm = db.query(Permiso).filter(Permiso.codigo == codigo).first()
-            if perm:
-                exists = db.query(RolesPermiso).filter(
-                    RolesPermiso.id_rol == rol.id_rol,
-                    RolesPermiso.id_permiso == perm.id_permiso,
-                ).first()
-                if not exists:
-                    db.add(RolesPermiso(id_rol=rol.id_rol, id_permiso=perm.id_permiso))
-                    db.commit()
-        print(f"  ✅ Permisos sincronizados a: {nombre_rol} ({len(codigos_objetivo)} permisos)")
+        for rol in roles_coincidentes:
+            links_actuales = (
+                db.query(Permiso, RolesPermiso)
+                .join(RolesPermiso, RolesPermiso.id_permiso == Permiso.id_permiso)
+                .filter(RolesPermiso.id_rol == rol.id_rol)
+                .all()
+            )
+            for perm, link in links_actuales:
+                if perm.codigo not in codigos_objetivo:
+                    db.delete(link)
+            db.commit()
+            for codigo in permisos_rol:
+                perm = db.query(Permiso).filter(Permiso.codigo == codigo).first()
+                if perm:
+                    exists = db.query(RolesPermiso).filter(
+                        RolesPermiso.id_rol == rol.id_rol,
+                        RolesPermiso.id_permiso == perm.id_permiso,
+                    ).first()
+                    if not exists:
+                        db.add(RolesPermiso(id_rol=rol.id_rol, id_permiso=perm.id_permiso))
+                        db.commit()
+        nombres_bd = ", ".join(f"{r.nombre} (id={r.id_rol})" for r in roles_coincidentes)
+        print(f"  ✅ Permisos sincronizados a: {nombre_rol} ({len(codigos_objetivo)} permisos) -> {nombres_bd}")
 
         huecos = permisos_faltantes(permisos_rol)
         for codigo, faltan in huecos.items():
@@ -628,7 +649,7 @@ def seed():
     }
 
     for nombre_rol, cfg in roles_usuario.items():
-        rol = db.query(Rol).filter(Rol.nombre == nombre_rol).first()
+        rol = _resolver_rol(db, nombre_rol)
         usuario_rol = db.query(UsuarioRol).filter(
             UsuarioRol.id_usuario == usuario.id_usuario,
             UsuarioRol.id_rol == rol.id_rol,
