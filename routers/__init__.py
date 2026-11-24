@@ -23,7 +23,7 @@ from routers.pagos import matriz, transacciones, ordenes, redistribucion
 from routers.compromisos_pago import plantillas as compromiso_pago_plantillas, documentos as compromiso_pago_documentos
 from routers.reportes import reportes
 from routers.sistema import backups
-from routers import dashboard, media
+from routers import dashboard
 
 all_routers = [
     # Auth
@@ -79,8 +79,6 @@ all_routers = [
     reportes.router,
     # Sistema
     backups.router,
-    # Media (archivos autenticados)
-    media.router,
     # Dashboard
     dashboard.router,
 ]
