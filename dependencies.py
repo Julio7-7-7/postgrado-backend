@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
@@ -88,23 +88,6 @@ def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> UserResponse:
-    return _validar_credenciales(credentials, db)
-
-
-def get_current_user_query(
-    token: str | None = Query(default=None),
-    credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
-    db: Session = Depends(get_db),
-) -> UserResponse:
-    """Autenticación que acepta el token por header o por query param (?token=).
-
-    Útil para servir archivos estáticos protegidos (img/links no pueden
-    enviar el header Authorization en peticiones simples).
-    """
-    if token:
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(status_code=401, detail="Autenticación requerida")
     return _validar_credenciales(credentials, db)
 
 

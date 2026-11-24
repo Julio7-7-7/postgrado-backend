@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from routers import all_routers
 from fastapi.middleware.cors import CORSMiddleware
-from routers.media import MEDIA_ROOT, router as media_router
+from routers.media import MEDIA_ROOT
 from scheduler import iniciar, detener
 
 MEDIA_ROOT.mkdir(exist_ok=True)
@@ -31,11 +31,9 @@ app.add_middleware(
 # /media: mount estático anónimo sirve las <img>/<a> sin token en TODOS los
 # entornos (local y producción). La landing pública (oferta de programas)
 # muestra imágenes sin sesión, así que el acceso debe ser anónimo siempre.
-# No se incluye el router protegido /media para evitar que lo intercepte.
 app.mount("/media", StaticFiles(directory=str(MEDIA_ROOT)), name="media")
 for router in all_routers:
-    if router is not media_router:
-        app.include_router(router)
+    app.include_router(router)
 
 
 _literal_routes: set[str] | None = None

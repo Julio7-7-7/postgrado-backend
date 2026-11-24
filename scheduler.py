@@ -1,6 +1,7 @@
 from datetime import date
+from sqlalchemy import text
 from apscheduler.schedulers.background import BackgroundScheduler
-from database import SessionLocal
+from database import SessionLocal, engine
 from models.detalle_programa_modulo import DetalleProgramaModulo
 from models.historial_modulo import HistorialModulo
 from routers._edition_state import actualizar_estado_edicion
@@ -9,7 +10,25 @@ from backups_service import ejecutar_backup_automatico, INTERVALO_HORAS
 MOTIVO_AUTO_EN_CURSO = "Cambiado a estado en curso por fechas"
 MOTIVO_AUTO_FINALIZADO = "Cambiado a estado finalizado por fecha de fin"
 
+# Clave arbitraria para el advisory lock de Postgres — evita que el scheduler
+# corra por duplicado cuando Uvicorn levanta varios workers (cada uno ejecuta
+# su propio lifespan): solo el worker que logra el lock lo arranca. El lock
+# vive atado a esta conexión dedicada mientras el proceso esté arriba.
+_LOCK_KEY = 872_360_501
+_lock_conn = None
+
 scheduler = BackgroundScheduler()
+
+
+def _soy_el_worker_que_corre_el_scheduler() -> bool:
+    global _lock_conn
+    _lock_conn = engine.connect()
+    adquirido = _lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _LOCK_KEY}).scalar()
+    _lock_conn.commit()
+    if not adquirido:
+        _lock_conn.close()
+        _lock_conn = None
+    return bool(adquirido)
 
 
 def auto_actualizar_estados():
@@ -71,6 +90,8 @@ def auto_actualizar_estados():
 
 
 def iniciar():
+    if not _soy_el_worker_que_corre_el_scheduler():
+        return
     scheduler.add_job(
         auto_actualizar_estados,
         trigger="interval",
@@ -91,4 +112,8 @@ def iniciar():
 
 
 def detener():
+    if _lock_conn is None:
+        return
     scheduler.shutdown(wait=False)
+    _lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _LOCK_KEY})
+    _lock_conn.close()
