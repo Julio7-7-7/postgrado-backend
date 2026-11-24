@@ -161,12 +161,15 @@ def congelar_precios_modulo_finalizado(db: Session, dpm: DetalleProgramaModulo):
         DetalleProgramaAlumno.id_programa_version_edicion == dpm.id_programa_version_edicion,
         DetalleProgramaAlumno.estado.in_(ESTADOS_CON_CALIFICACION),
     ).all()
-    for detalle in alumnos:
-        existente = db.query(HistorialPrecioCuota).filter(
-            HistorialPrecioCuota.id_detalle_programa_alumno == detalle.id_detalle_programa_alumno,
+    dpa_ids_existentes = {
+        fila.id_detalle_programa_alumno
+        for fila in db.query(HistorialPrecioCuota.id_detalle_programa_alumno).filter(
+            HistorialPrecioCuota.id_detalle_programa_alumno.in_([a.id_detalle_programa_alumno for a in alumnos]),
             HistorialPrecioCuota.id_detalle_programa_modulo == dpm.id_detalle_programa_modulo,
-        ).first()
-        if existente:
+        )
+    }
+    for detalle in alumnos:
+        if detalle.id_detalle_programa_alumno in dpa_ids_existentes:
             continue
         desc = _descuento_porcentaje(detalle) if detalle.id_tipo_descuento else 0.0
         factor = 1 - desc / 100.0
