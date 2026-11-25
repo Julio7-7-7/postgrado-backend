@@ -103,7 +103,7 @@ def _recoger_filas(
     return filas
 
 
-@router.get("", response_model=PaginatedPersonasResponse)
+@router.get("/", response_model=PaginatedPersonasResponse)
 def listar_personas(
     tipo: str | None = Query(None, pattern="^(alumno|docente|administrativo)$"),
     con_cuenta: str | None = Query(None, pattern="^(si|no)$"),

@@ -169,7 +169,7 @@ def _es_unico_admin_informatico(db: Session, id_usuario: int) -> bool:
     return False
 
 
-@router.get("", response_model=PaginatedUsersResponse)
+@router.get("/", response_model=PaginatedUsersResponse)
 def listar_usuarios(
     q: str | None = None,
     page: int = Query(1, ge=1),
