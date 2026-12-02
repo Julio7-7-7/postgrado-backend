@@ -442,7 +442,12 @@ def actualizar_roles_usuario(
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
     if id_usuario == current_user.id_usuario:
-        raise HTTPException(status_code=400, detail="No podés cambiar tus propios roles desde aquí")
+        roles_actuales_ids_propio = {ur.id_rol for ur in usuario.usuario_roles}
+        if set(data.roles) != roles_actuales_ids_propio:
+            raise HTTPException(
+                status_code=400,
+                detail="No podés agregar ni quitar tus propios roles desde aquí — solo reactivar los que ya tenés asignados",
+            )
 
     roles_existentes = db.query(Rol).filter(Rol.id_rol.in_(data.roles)).all()
     roles_map = {r.id_rol: r for r in roles_existentes}
