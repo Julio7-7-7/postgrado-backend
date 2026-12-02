@@ -1,6 +1,6 @@
 from datetime import datetime, date
 from enum import Enum
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from schemas.requisito import RequisitoResponse
 
 class EstadoControlEnum(str, Enum):
@@ -21,7 +21,7 @@ class ControlDocumentacionBase(BaseModel):
     estado: EstadoControlEnum = EstadoControlEnum.pendiente
     fecha_entrega: date | None = None
     fecha_revision: date | None = None
-    observaciones: str | None = None
+    observaciones: str | None = Field(None, max_length=200)
 
 class ControlDocumentacionCreate(ControlDocumentacionBase):
     pass
@@ -31,7 +31,7 @@ class ControlDocumentacionUpdate(BaseModel):
     estado: EstadoControlEnum | None = None
     fecha_entrega: date | None = None
     fecha_revision: date | None = None
-    observaciones: str | None = None
+    observaciones: str | None = Field(None, max_length=200)
 
 class ControlDocumentacionResponse(ControlDocumentacionBase):
     id_control_documentacion: int
