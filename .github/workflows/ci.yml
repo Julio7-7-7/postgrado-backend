@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  api:
+    name: Migraciones + pruebas de la API
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgrado
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgrado
+      SECRET_KEY: clave-solo-para-ci
+      RATE_LIMIT_DISABLED: "1"
+      API_URL: http://localhost:8000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt pytest
+
+      - name: Aplicar migraciones desde cero
+        run: alembic upgrade head
+
+      - name: Cargar datos iniciales
+        run: python seed.py
+
+      - name: Levantar la API
+        run: |
+          uvicorn main:app --port 8000 > api.log 2>&1 &
+          for i in $(seq 30); do curl -sf localhost:8000/openapi.json > /dev/null && exit 0; sleep 1; done
+          cat api.log; exit 1
+
+      - name: Pruebas
+        run: pytest -v
+
+      - name: Log de la API si algo falló
+        if: failure()
+        run: cat api.log

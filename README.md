@@ -5,6 +5,7 @@
 **Backend del sistema de gestión administrativa y académica de la Unidad de Posgrado**
 Facultad Integral del Chaco · UAGRM
 
+<a href="https://github.com/Julio7-7-7/postgrado-backend/actions/workflows/ci.yml"><img src="https://github.com/Julio7-7-7/postgrado-backend/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 <img src="https://img.shields.io/badge/Python-3.12+-3776AB?style=flat&logo=python&logoColor=white" />
 <img src="https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white" />
 <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white" />
@@ -96,7 +97,7 @@ alembic upgrade head    # crea el esquema completo con las migraciones
 python seed.py          # carga catálogos, roles, permisos y un usuario administrador
 ```
 
-El seed crea un usuario administrador. Su correo y contraseña están al final de `seed.py`: **cambialos antes de usarlo en un entorno real.**
+El seed crea un usuario administrador: `admin@ejemplo.com` / `cambiar-esta-clave`. Para usar otros datos, definí `SEED_ADMIN_EMAIL` y `SEED_ADMIN_PASSWORD` antes de correrlo. **Cambiá la clave antes de usarlo en un entorno real.**
 
 ### 6. Levantar el servidor
 
@@ -171,6 +172,24 @@ const programas = await res.json();
 
 ---
 
+## ✅ Pruebas y CI
+
+Cada push a `main` y cada pull request pasan por **GitHub Actions** ([`ci.yml`](.github/workflows/ci.yml)):
+
+1. Levanta un **PostgreSQL 16** limpio.
+2. Aplica **todas las migraciones desde cero** con Alembic (si una migración se rompe, se detecta acá y no en producción).
+3. Carga el seed y levanta la API.
+4. Corre las pruebas de [`tests/`](tests/): login correcto e incorrecto, rechazo sin token o con token inválido, endpoints protegidos respondiendo y cabeceras de seguridad.
+
+Para correrlas en local, con la API levantada:
+
+```bash
+pip install pytest
+pytest -v
+```
+
+---
+
 ## 🗂️ Estructura
 
 ```
@@ -186,6 +205,7 @@ const programas = await res.json();
 ├── schemas/             # Esquemas Pydantic (entrada y salida)
 ├── routers/             # Endpoints agrupados por área
 ├── migrations/          # Migraciones de Alembic
+├── tests/               # Pruebas de humo de la API (corren en CI)
 └── seed.py              # Datos iniciales
 ```
 
