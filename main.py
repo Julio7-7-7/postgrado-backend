@@ -17,7 +17,12 @@ async def lifespan(app: FastAPI):
     detener()
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(
+    title="API · Sistema de Gestión de Posgrado",
+    description="Gestión administrativa y académica de la Unidad de Posgrado (FICH – UAGRM).",
+    version="1.0.0",
+    lifespan=lifespan,
+)
 
 allow_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:4200").split(",")
 app.add_middleware(
