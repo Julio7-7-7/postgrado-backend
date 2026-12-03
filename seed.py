@@ -1,3 +1,4 @@
+import os
 from database import SessionLocal
 from permiso_dependencias import permisos_faltantes
 from models import Rol, Permiso, RolesPermiso, ModalidadAcademica, Requisito, Usuario, UsuarioRol, Persona, Alumno, Docente, Administrativo, TipoPrograma, ModalidadRequisito
@@ -593,8 +594,8 @@ def seed():
     else:
         print("  🔄 Beca 50% requiere: Media Beca UAGRM ya vinculado")
 
-    email = "julio.toledo2030@gmail.com"
-    password = pwd_context.hash("cambiar-esta-clave")
+    email = os.getenv("SEED_ADMIN_EMAIL", "admin@ejemplo.com")
+    password = pwd_context.hash(os.getenv("SEED_ADMIN_PASSWORD", "cambiar-esta-clave"))
 
     usuario = db.query(Usuario).filter(Usuario.email == email).first()
     if not usuario:
@@ -610,8 +611,8 @@ def seed():
         Persona,
         ci="12345678",
         defaults={
-            "nombre": "Julio",
-            "apellido": "Toledo",
+            "nombre": "Admin",
+            "apellido": "Demo",
             "fecha_nacimiento": date(1995, 5, 15),
             "genero": "masculino",
             "expedido": "LP",
